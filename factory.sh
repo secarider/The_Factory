@@ -14645,95 +14645,12 @@ run_subtox() {
 	fi
 
 # ------------------------------------------------------------------------------
-# 2 BULK PACK EXTERNAL SRT INTO MKV (EXTSUB LOGIC)
+# 2 EXTERNAL SUBTITLE PACKING — SHARED CODEC-AWARE ENGINE
 # ------------------------------------------------------------------------------
-
-    if [[ "$choice" == "2" ]]; then
-
-        echo
-        echo -e "${RED} = = > =====EXTERNAL SUBTITLE PACKING WARNING =====${NC}"
-        echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-        echo -e "${YELLOW} = = > This Works Best On ORIGINAL/OEM Episode Files.${NC}"
-        echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-        echo -e "${YELLOW} = = > If You Use REKEY Files, Confirm The .srt Timing Still Matches.${NC}"
-        echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-        echo -e "${RED} = = > If You Use SMC / SMARTGAP-Cut Files, Old External .srt Timing${NC}"
-        echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-        echo -e "${RED} = = > May Be Broken By Pre-Trim, Intro Removal, And Post-Trim Edits.${NC}"
-        echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-        echo -e "${RED} = = > Do NOT Trust Original External Subtitles On Triple-Cut Outputs${NC}"
-        echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-        echo -e "${RED} = = > Unless They Were Retimed For That Exact Final File.${NC}"
-        echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-        echo
-        if ! ask_yes_no " = = > Continue With External Subtitle Packing? (y/n): "; then
-            echo -e "${YELLOW} = = > External Subtitle Packing Canceled.${NC}"
-            pause
-            return 0
-        fi
-
-        for vid in "${vids[@]}"; do
-            EP_CODE="$(printf '%s\n' "$vid" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
-
-            if [[ -z "${EP_CODE:-}" ]]; then
-                echo -e "${YE} = = > No SxxExx Found For:${NC} ${YELLOW}$vid${NC}"
-                continue
-            fi
-
-            echo
-            echo -e "${CYAN} = = > Video:${NC} ${GREEN}$vid${NC}"
-            echo -e "${CYAN} = = > Subtitle Key:${NC} ${YELLOW}$EP_CODE${NC}"
-
-            subs=()
-
-            while IFS= read -r -d '' s; do
-                if printf '%s\n' "$s" | grep -qiE "$EP_CODE"; then
-                    subs+=("$s")
-                fi
-            done < <(
-                find . -type f \
-                    \( -iname "*.srt" -o -iname "*.ass" -o -iname "*.ssa" -o -iname "*.vtt" \) \
-                    -print0 2>/dev/null
-            )
-
-            if (( ${#subs[@]} == 0 )); then
-                echo -e "${YE} = = > No Matching External Subs Found.${NC}"
-                continue
-            fi
-
-            echo -e "${GR} = = > Matching Subs Found:${NC} ${YELLOW}${#subs[@]}${NC}"
-
-            cmd=(ffmpeg -hide_banner -loglevel error -nostdin -y -i "$vid")
-
-            for s in "${subs[@]}"; do
-                echo -e "${CYAN}     +${NC} ${GREEN}$s${NC}"
-                cmd+=(-i "$s")
-            done
-
-            cmd+=(-map 0:v -map 0:a)
-
-            for (( i=0; i<${#subs[@]}; i++ )); do
-                SUB_NAME="$(basename "${subs[$i]%.*}")"
-                cmd+=(-map "$((i+1)):0" -metadata:s:s:"$i" "title=$SUB_NAME")
-            done
-
-            out="$(build_stage_output_name "SUBPACKED" "$vid")"
-			out="${out%.*}.mkv"
-
-            cmd+=(-c copy -disposition:s 0 "$out" -y)
-
-            if "${cmd[@]}"; then
-                echo -e "${GR} = = > SUBPACKED CREATED:${NC} ${YELLOW}$out${NC}"
-                stage_archive_file "$vid" "SUBTOX"
-            else
-                echo -e "${RE} = = > SUBPACK FAILED:${NC} ${YELLOW}$vid${NC}"
-                rm -f -- "$out"
-            fi
-        done
-
-        pause
-        return 0
-    fi
+if [[ "$choice" == "2" ]]; then
+    run_subtox_pack
+    return 0
+fi
 
 # ------------------------------------------------------------------------------
 # 3 BULK EXTRACT INTERNAL SUBS
@@ -19843,61 +19760,89 @@ run_title_playback_menu() {
     done
 }
 
+run_subtox_pack() {
 # ================================================================
 # #MARKER: SUBTOX CODEC-AWARE EXTERNAL SUBTITLE PACKER
 # ================================================================
 # PURPOSE:
-# - Pack external subtitle files back into local video files.
+# - Pack external subtitle files into local video files.
 # - Support both text subtitles and bitmap subtitles.
 # - Work as the reverse side of codec-aware subtitle extraction.
+# - Preserve the original automatic SxxExx episode-matching workflow.
+# - Support manual pairing of a selected movie/video with an external
+#   subtitle, without requiring an SxxExx episode identifier.
 #
-# SUPPORTED INPUT SUBS:
+# SUPPORTED INPUT SUBTITLES:
 #   Text   : .srt .ass .ssa .vtt
 #   Bitmap : .sup .sub
 #
-# MATCH RULE:
-# - Finds SxxExx in video filename.
-# - Finds external subtitle files containing same SxxExx.
+# MATCHING MODES:
+# - AUTOMATIC EPISODE MATCHING:
+#   Extract SxxExx from each video filename.
+#   Find external subtitle files containing the same SxxExx.
+#   Preserve the existing episode-oriented bulk packing workflow.
 #
-# WARNING:
-# - External subtitles must match the exact timing of the target video.
+# - MANUAL VIDEO / SUBTITLE PAIRING:
+#   Allow the operator to select one video and one external subtitle.
+#   No SxxExx identifier or matching filename convention is required.
+#   Display the selected pairing and request approval before packing.
+#
+# STREAM HANDLING:
+# - Map all existing source tracks first using -map 0.
+# - Append selected external subtitle streams afterward.
+# - Stream-copy existing video, audio, and subtitle tracks.
+# - Avoid unnecessary video or audio re-encoding.
+#
+# SUBTITLE METADATA / DISPOSITIONS:
+# - Existing subtitle streams retain their original metadata and
+#   disposition settings.
+# - Newly appended subtitles receive their own output subtitle indices,
+#   beginning AFTER any existing subtitle streams.
+# - Apply subtitle title/language metadata to the correct new streams.
+# - Clear default dispositions only on newly appended subtitles.
+#
+# OUTPUT / SOURCE PROTECTION:
+# - Produce an MKV output using the SUBPACKED_ stage prefix.
+# - Never overwrite an existing SUBPACKED_ output.
+# - Preserve the original source during processing.
+# - Archive the source through Factory's normal SUBTOX stage archive
+#   mechanism ONLY after successful packing.
+# - Remove incomplete output files when packing fails.
+#
+# SUBTITLE TIMING WARNING:
+# - External subtitles must match the timing of the target video.
 # - Original/OEM subtitle files may NOT match SMC / SmartCut outputs
-#   if trimming or intro removal changed timing.
+#   if pre-trimming, intro removal, or other edits changed timing.
+# - REKEY outputs should also be checked for subtitle synchronization.
+# - Packing does not automatically retime external subtitles.
+#
+# DESIGN INTENT:
+# - Keep automatic episode handling intact while extending the same
+#   codec-aware packing engine to ordinary movies.
+# - Keep file selection, stream mapping, metadata assignment, and
+#   source archiving understandable as separate stages.
+# - Preserve Factory's report/review/approval philosophy wherever
+#   operator decisions are required.
 # ================================================================
-run_subtox_pack() {
-	local -a vids=()
-	local -a subs=()
-	local vid s out EP_CODE SUB_NAME ext
-	local i
-	local -a cmd=()
+	local -a vids=() subs=() available_subs=() cmd=()
+	local mode vid s out EP_CODE SUB_NAME ext
+	local i j choice select_sub existing_sub_count new_sub_index
 
 	clear
 	echo -e "${CYAN}============================================================${NC}"
 	echo -e "${CYAN}          SUBTOX :: CODEC-AWARE SUBTITLE PACK               ${NC}"
 	echo -e "${CYAN}============================================================${NC}"
 	echo
-	echo -e "${CYAN} = = > This tool packs external subtitle files into MKV.${NC}"
-	echo -e "${CYAN} = = > Text subtitles supported:${NC} ${GREEN}srt / ass / ssa / vtt${NC}"
-	echo -e "${CYAN} = = > Bitmap subtitles supported:${NC} ${GREEN}sup / sub${NC}"
+	echo -e "${CYAN} = = > Pack external subtitles into MKV without re-encoding.${NC}"
+	echo -e "${CYAN} = = > Text:${NC} ${GREEN}srt / ass / ssa / vtt${NC}"
+	echo -e "${CYAN} = = > Bitmap:${NC} ${GREEN}sup / sub${NC}"
 	echo
-	echo -e "${RED} = = > ===== SUBTITLE TIMING WARNING =====${NC}"
-	echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-	echo -e "${YELLOW} = = > This Works Best On ORIGINAL / OEM Episode Files.${NC}"
-	echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-	echo -e "${YELLOW} = = > If You Use REKEY Files, Confirm Subtitle Timing Still Matches.${NC}"
-	echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-	echo -e "${RED} = = > If You Use SMC / SMARTGAP-Cut Files, Old External Subtitles${NC}"
-	echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-	echo -e "${RED} = = > May Be Broken By Pre-Trim, Intro Removal, And Post-Trim Edits.${NC}"
-	echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-	echo -e "${RED} = = > Do NOT Trust Original External Subtitles On Cut Outputs${NC}"
-	echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
-	echo -e "${RED} = = > Unless They Were Retimed For That Exact Final File.${NC}"
-	echo -e "${CYAN}-----------------------------------------------------------------------${NC}"
+	echo -e "${YE} = = > Subtitle timing must match the exact video being packed.${NC}"
+	echo -e "${YE} = = > Original subtitles may be out of sync after SmartCut trims.${NC}"
 	echo
 
-	if ! command -v ffmpeg >/dev/null 2>&1; then
-		echo -e "${REB} = = > Missing Dependency:${NC} ${YELLOW}ffmpeg${NC}"
+	if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+		echo -e "${REB} = = > Missing Dependency: ffmpeg / ffprobe${NC}"
 		pause
 		return 1
 	fi
@@ -19914,103 +19859,179 @@ run_subtox_pack() {
 
 	echo -e "${CYAN} = = > Video Files Found:${NC} ${YELLOW}${#vids[@]}${NC}"
 	echo
+	# ========================================================
+	# #MARKER: SUBTOX PACKER MODE MENU — THREE OPERATIONS
+	# ========================================================
+	# 1 = SxxExx bulk matching; 2 = manual video/external subtitle;
+	# 3 = existing embedded MKV subtitle track timing adjustment.
+	# One shared menu is reached through both SUBTITLEZ entrances.
+	echo -e "${YELLOW}     1) Automatic Episode Matching (SxxExx)${NC}"
+	echo -e "${YELLOW}     2) Select One Video + External Subtitle Manually${NC}"
+	echo -e "${YELLOW}     3) Offset Embedded Subtitle Timing (+/-)${NC}"
+	echo -e "${YELLOW}     0.) Return${NC}"
+	echo
+	prompt_menu_choice " = = > Choose [1-3 | 0.=return]: " mode
 
-	if ! ask_yes_no " = = > Continue With External Subtitle Packing? [1=yes | 2=no]: "; then
-		echo -e "${YELLOW} = = > External Subtitle Packing Canceled.${NC}"
-		pause
-		return 0
-	fi
+	case "$mode" in
+		1)
+			# Keep the existing automatic episode-batch behavior.
+			if ! ask_yes_no " = = > Continue With Episode Batch Packing? [1=yes | 2=no]: "; then
+				return 0
+			fi
+			;;
+		2)
+			# Keep the existing manual external subtitle pairing.
+			media_pick_video_file vid "SELECT VIDEO FOR EXTERNAL SUBTITLE" || return 0
+			vids=("$vid")
+			;;
+		3)
+			# Embedded subtitle timing is independent of packing.
+			run_subtox_sync
+			return 0
+			;;
+		0|0.|q|Q)
+			return 0
+			;;
+		*)
+			echo -e "${YE} = = > Invalid Selection.${NC}"
+			pause
+			return 0
+			;;
+	esac
 
 	for vid in "${vids[@]}"; do
 		[[ -f "$vid" ]] || continue
 
-		[[ "$vid" =~ ^SUBPACKED_ ]] && continue
-		[[ "$vid" =~ ^BARFIX_ ]] && continue
-		[[ "$vid" =~ ^intro_template ]] && continue
-
-		EP_CODE="$(printf '%s\n' "$vid" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
-
-		if [[ -z "${EP_CODE:-}" ]]; then
-			echo -e "${YE} = = > No SxxExx Found For:${NC} ${YELLOW}$vid${NC}"
+		# Avoid inadvertently repacking an already finished output.
+		[[ "${vid##*/}" == SUBPACKED_* ]] && continue
+		[[ "${vid##*/}" == intro_template* ]] && continue
+		# Preserve historical batch exclusion of BARFIX_ working files.
+		if [[ "$mode" == 1 && "${vid##*/}" == BARFIX_* ]]; then
 			continue
 		fi
-
-		echo
-		echo -e "${CYAN}------------------------------------------------------------${NC}"
-		echo -e "${CYAN} = = > Video:${NC} ${GREEN}$vid${NC}"
-		echo -e "${CYAN} = = > Subtitle Key:${NC} ${YELLOW}$EP_CODE${NC}"
 
 		subs=()
-
-		while IFS= read -r -d '' s; do
-			if printf '%s\n' "$s" | grep -qiE "$EP_CODE"; then
-				subs+=("$s")
+		if [[ "$mode" == 1 ]]; then
+			EP_CODE="$(printf '%s\n' "$vid" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
+			if [[ -z "$EP_CODE" ]]; then
+				echo -e "${YE} = = > No SxxExx Found For:${NC} ${YELLOW}$vid${NC}"
+				continue
 			fi
-		done < <(
-			find . -type f \
-				\( -iname "*.srt" -o -iname "*.ass" -o -iname "*.ssa" -o -iname "*.vtt" -o -iname "*.sup" -o -iname "*.sub" \) \
-				-print0 2>/dev/null
-		)
 
-		if (( ${#subs[@]} == 0 )); then
-			echo -e "${YE} = = > No Matching External Subs Found.${NC}"
-			continue
+			echo
+			echo -e "${CYAN}------------------------------------------------------------${NC}"
+			echo -e "${CYAN} = = > Video:${NC} ${GREEN}$vid${NC}"
+			echo -e "${CYAN} = = > Subtitle Key:${NC} ${YELLOW}$EP_CODE${NC}"
+
+			# Existing batch behavior: include all subtitle files with this key.
+			while IFS= read -r -d '' s; do
+				if printf '%s\n' "$s" | grep -qiE "$EP_CODE"; then
+					subs+=("$s")
+				fi
+			done < <(
+				find . -type f \
+					\( -iname '*.srt' -o -iname '*.ass' -o -iname '*.ssa' -o -iname '*.vtt' -o -iname '*.sup' -o -iname '*.sub' \) \
+					-print0 2>/dev/null
+			)
+
+			if (( ${#subs[@]} == 0 )); then
+				echo -e "${YE} = = > No Matching External Subs Found.${NC}"
+				continue
+			fi
+			echo -e "${GR} = = > Matching Subs Found:${NC} ${YELLOW}${#subs[@]}${NC}"
+		else
+			# Manual matching is deliberately independent of the video name.
+			# Search beneath the current work folder, as in batch mode.
+			mapfile -d '' -t available_subs < <(
+				find . -type f \
+					\( -iname '*.srt' -o -iname '*.ass' -o -iname '*.ssa' -o -iname '*.vtt' -o -iname '*.sup' -o -iname '*.sub' \) \
+					-print0 2>/dev/null | LC_ALL=C sort -zf
+			)
+
+			if (( ${#available_subs[@]} == 0 )); then
+				echo -e "${YE} = = > No External Subtitle Files Found.${NC}"
+				pause
+				return 0
+			fi
+
+			while true; do
+				echo
+				echo -e "${CYAN} = = > SELECT EXTERNAL SUBTITLE FOR:${NC} ${GREEN}$vid${NC}"
+				for ((j=0; j<${#available_subs[@]}; j++)); do
+					printf '    %d) %s\n' "$((j+1))" "${available_subs[j]}"
+				done
+				echo
+				prompt_menu_choice " = = > Subtitle Number [0.=cancel]: " select_sub
+				if is_exit_token "$select_sub"; then
+					return 0
+				fi
+				if [[ ! "$select_sub" =~ ^[0-9]+$ ]] || (( select_sub < 1 || select_sub > ${#available_subs[@]} )); then
+					echo -e "${YE} = = > Invalid Subtitle Selection.${NC}"
+					continue
+				fi
+
+				subs=("${available_subs[select_sub-1]}")
+				out="$(build_stage_output_name 'SUBPACKED' "$vid")"
+				out="${out%.*}.mkv"
+				echo
+				echo -e "${CYAN}============================================================${NC}"
+				echo -e "${CYAN}                  SUBTITLE PACK PLAN                       ${NC}"
+				echo -e "${CYAN}============================================================${NC}"
+				echo -e "${CYAN} = = > Video:${NC}     ${GREEN}$vid${NC}"
+				echo -e "${CYAN} = = > Subtitle:${NC}  ${GREEN}${subs[0]}${NC}"
+				echo -e "${CYAN} = = > Output:${NC}    ${YELLOW}$out${NC}"
+				echo -e "${CYAN} = = > Processing:${NC} Stream Copy (No Video/Audio Re-encode)"
+				echo -e "${CYAN} = = > Existing Tracks:${NC} Preserved"
+				echo -e "${CYAN} = = > Original Video:${NC} Archived Only After Success"
+				echo
+				echo -e "${YELLOW}     1) Approve And Pack${NC}"
+				echo -e "${YELLOW}     2) Choose Different Subtitle${NC}"
+				echo -e "${YELLOW}     0.) Cancel${NC}"
+				prompt_menu_choice " = = > Choose [1-2 | 0.=cancel]: " choice
+				case "$choice" in
+					1) break ;;
+					2) continue ;;
+					0|0.|q) return 0 ;;
+					*) echo -e "${YE} = = > Invalid Selection.${NC}" ;;
+				esac
+			done
 		fi
 
-		echo -e "${GR} = = > Matching Subs Found:${NC} ${YELLOW}${#subs[@]}${NC}"
-
-		cmd=(ffmpeg -hide_banner -loglevel error -nostdin -y -i "$vid")
-
-		for s in "${subs[@]}"; do
-			echo -e "${CYAN}     +${NC} ${GREEN}$s${NC}"
-			cmd+=(-i "$s")
-		done
-
-		# Keep all source video/audio. Keep existing source subtitles too.
-		cmd+=(-map 0)
-
-		for (( i=0; i<${#subs[@]}; i++ )); do
-			SUB_NAME="$(basename "${subs[$i]%.*}")"
-			ext="${subs[$i]##*.}"
-			ext="${ext,,}"
-
-			cmd+=(-map "$((i+1)):0")
-
-			case "$ext" in
-				srt)
-					cmd+=(-metadata:s:s:"$i" "title=$SUB_NAME" -metadata:s:s:"$i" language=eng)
-					;;
-				ass|ssa)
-					cmd+=(-metadata:s:s:"$i" "title=$SUB_NAME" -metadata:s:s:"$i" language=eng)
-					;;
-				vtt)
-					cmd+=(-metadata:s:s:"$i" "title=$SUB_NAME" -metadata:s:s:"$i" language=eng)
-					;;
-				sup)
-					cmd+=(-metadata:s:s:"$i" "title=$SUB_NAME" -metadata:s:s:"$i" language=eng)
-					;;
-				sub)
-					cmd+=(-metadata:s:s:"$i" "title=$SUB_NAME" -metadata:s:s:"$i" language=eng)
-					;;
-				*)
-					cmd+=(-metadata:s:s:"$i" "title=$SUB_NAME")
-					;;
-			esac
-		done
-
-		out="$(build_stage_output_name "SUBPACKED" "$vid")"
+		out="$(build_stage_output_name 'SUBPACKED' "$vid")"
 		out="${out%.*}.mkv"
-
-		if [[ -f "$out" ]]; then
+		if [[ -e "$out" ]]; then
 			echo -e "${YE} = = > Output Already Exists. Skipping To Avoid Overwrite:${NC} ${YELLOW}$out${NC}"
 			continue
 		fi
 
-		cmd+=(-c copy -disposition:s 0 "$out")
+		# With -map 0 the original subtitle streams precede appended ones.
+		# These indices are *subtitle* stream indices, not absolute streams.
+		existing_sub_count="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$vid" 2>/dev/null | awk 'NF{n++} END{print n+0}')" || existing_sub_count=0
+		cmd=(ffmpeg -hide_banner -loglevel error -nostdin -n -i "$vid")
+		for s in "${subs[@]}"; do
+			echo -e "${CYAN}     +${NC} ${GREEN}$s${NC}"
+			cmd+=(-i "$s")
+		done
+		cmd+=(-map 0)
 
-		if "${cmd[@]}"; then
+		for ((i=0; i<${#subs[@]}; i++)); do
+			SUB_NAME="$(basename "${subs[i]%.*}")"
+			ext="${subs[i]##*.}"
+			ext="${ext,,}"
+			new_sub_index=$((existing_sub_count + i))
+			cmd+=(-map "$((i+1)):0")
+			cmd+=(-metadata:s:s:"$new_sub_index" "title=$SUB_NAME")
+			# Retain legacy English default for newly packed subtitles.
+			cmd+=(-metadata:s:s:"$new_sub_index" language=eng)
+			# Clear disposition only on NEW subtitles. Never clear an
+			# existing source subtitle's default/forced settings.
+			cmd+=(-disposition:s:"$new_sub_index" 0)
+		done
+
+		cmd+=(-c copy "$out")
+		if "${cmd[@]}" && [[ -s "$out" ]]; then
 			echo -e "${GR} = = > SUBPACKED CREATED:${NC} ${YELLOW}$out${NC}"
-			stage_archive_file "$vid" "SUBTOX"
+			stage_archive_file "$vid" 'SUBTOX'
 		else
 			echo -e "${RE} = = > SUBPACK FAILED:${NC} ${YELLOW}$vid${NC}"
 			rm -f -- "$out"
@@ -20019,6 +20040,259 @@ run_subtox_pack() {
 
 	pause
 	return 0
+}
+
+# ================================================================
+# #MARKER: SUBTOX EMBEDDED SUBTITLE TIMING CORRECTION
+# ================================================================
+# PURPOSE:
+# - Shift the timing of ONE existing subtitle track inside an MKV.
+# - Accept simple whole-second adjustments and optional decimals.
+# - Positive offset = subtitles later; negative offset = earlier.
+# - Preserve the movie's video, audio, other subtitle tracks, and
+#   accompanying MKV data with a remux rather than re-encoding.
+#
+# LOCATION / ROUTING:
+# - Called by option 3 in run_subtox_pack().
+# - Keep this separate from external subtitle packing: no SxxExx
+#   identifier, external .srt file, or episode matching is needed.
+#
+# TRACK IDENTIFICATION:
+# - mkvmerge -J provides machine-readable input track IDs.
+# - These are NOT the same thing as subtitle-only stream indices.
+# - Show codec, language and track title to reduce selection mistakes.
+# - Apply --sync ONLY to the selected subtitle track ID.
+#
+# OFFSET CONVENTION:
+# - Input is seconds: 3, +3, -3, 1.5, -0.250, etc.
+# - Up to three decimal places are accepted (millisecond precision).
+# - Internally convert to integer milliseconds for mkvmerge --sync.
+# - Zero is a no-op, and a constant shift cannot fix progressive drift.
+#
+# OUTPUT / SOURCE SAFEGUARDS:
+# - Show the exact selected source, subtitle track, offset and output.
+# - Require explicit approval before any output is created.
+# - Never overwrite an existing output.
+# - Produce SUBSYNC_*.mkv in the working directory.
+# - Archive the source to Factory's SUBSYNC OEM lane ONLY if mkvmerge
+#   returns clean success and the output passes basic identification.
+# - On mkvmerge warning: retain both source and output for inspection;
+#   never automatically archive a source with a warning result.
+# - On failure: remove any incomplete new output, keep the source.
+#
+# DEPENDENCIES:
+# - mkvmerge (MKVToolNix), python3 (for mkvmerge JSON parsing).
+# - Factory helpers: prompt_menu_choice, is_exit_token,
+#   strip_workflow_prefixes, stage_archive_file, pause.
+# ================================================================
+run_subtox_sync() {
+    local -a mkvs=() subtitle_rows=()
+    local vid video_arg choice tracks_json parsed_tracks row
+    local select_track track_id track_lang track_codec track_title
+    local offset milliseconds out stem approval mkv_status
+    local i
+
+    clear
+    echo -e "${CYAN}============================================================${NC}"
+    echo -e "${CYAN}             SUBTOX :: SUBTITLE TIMING OFFSET              ${NC}"
+    echo -e "${CYAN}============================================================${NC}"
+    echo -e "${CYAN} = = > Adjust one embedded MKV subtitle track, no re-encoding.${NC}"
+    echo -e "${GREEN} = = > + seconds = subtitles LATER; - seconds = EARLIER.${NC}"
+    echo -e "${YE} = = > Constant offsets only; changing drift is not corrected.${NC}"
+    echo
+
+    if ! command -v mkvmerge >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+        echo -e "${REB} = = > Missing Dependency: mkvmerge and/or python3.${NC}"
+        pause
+        return 1
+    fi
+
+    # Work only on local MKVs. Numbered selection avoids typing filenames.
+    shopt -s nullglob nocaseglob
+    mkvs=(*.mkv)
+    shopt -u nocaseglob
+
+    if (( ${#mkvs[@]} == 0 )); then
+        echo -e "${YE} = = > No MKV Video Files Found In This Folder.${NC}"
+        pause
+        return 0
+    fi
+    mapfile -t mkvs < <(printf '%s\n' "${mkvs[@]}" | LC_ALL=C sort -fV)
+
+    echo -e "${CYAN} = = > SELECT MKV VIDEO:${NC}"
+    for ((i=0; i<${#mkvs[@]}; i++)); do
+        printf '    %d) %s\n' "$((i+1))" "${mkvs[i]}"
+    done
+    echo
+    prompt_menu_choice " = = > Video Number [0.=cancel]: " choice
+    is_exit_token "$choice" && return 0
+    if [[ ! "$choice" =~ ^[0-9]+$ ]] || (( 10#$choice < 1 || 10#$choice > ${#mkvs[@]} )); then
+        echo -e "${YE} = = > Invalid Video Selection.${NC}"
+        pause
+        return 0
+    fi
+    choice=$((10#$choice))
+    vid="${mkvs[choice-1]}"
+    video_arg="./$vid"
+
+    # Read mkvmerge's input track IDs, not ffprobe's subtitle ordinal values.
+    if ! tracks_json="$(mkvmerge -J "$video_arg")"; then
+        echo -e "${REB} = = > Could Not Inspect MKV Tracks:${NC} ${YELLOW}$vid${NC}"
+        pause
+        return 1
+    fi
+    if ! parsed_tracks="$(printf '%s\n' "$tracks_json" | python3 -c '
+import json, sys
+try:
+    info = json.load(sys.stdin)
+    for track in info.get("tracks", []):
+        if track.get("type") != "subtitles" or not isinstance(track.get("id"), int):
+            continue
+        props = track.get("properties") or {}
+        fields = (
+            track["id"],
+            props.get("language_ietf") or props.get("language") or "und",
+            track.get("codec") or "unknown",
+            props.get("track_name") or "(untitled)",
+        )
+        print("\t".join(str(value).replace("\t", " ").replace("\n", " ").replace("\r", " ") for value in fields))
+except (ValueError, TypeError, KeyError) as exc:
+    print("Unable to parse mkvmerge track information: " + str(exc), file=sys.stderr)
+    sys.exit(1)
+')"; then
+        echo -e "${REB} = = > Could Not Parse MKV Subtitle Tracks.${NC}"
+        pause
+        return 1
+    fi
+
+    if [[ -z "$parsed_tracks" ]]; then
+        echo -e "${YE} = = > This MKV Has No Embedded Subtitle Tracks.${NC}"
+        pause
+        return 0
+    fi
+    mapfile -t subtitle_rows <<< "$parsed_tracks"
+
+    echo
+    echo -e "${CYAN} = = > SELECT EMBEDDED SUBTITLE TRACK:${NC}"
+    for ((i=0; i<${#subtitle_rows[@]}; i++)); do
+        IFS=$'\t' read -r track_id track_lang track_codec track_title <<< "${subtitle_rows[i]}"
+        printf '    %d) Track ID %s | %s | %s | %s\n' \
+            "$((i+1))" "$track_id" "$track_lang" "$track_codec" "$track_title"
+    done
+    echo
+    prompt_menu_choice " = = > Subtitle Track Number [0.=cancel]: " select_track
+    is_exit_token "$select_track" && return 0
+    if [[ ! "$select_track" =~ ^[0-9]+$ ]] || (( 10#$select_track < 1 || 10#$select_track > ${#subtitle_rows[@]} )); then
+        echo -e "${YE} = = > Invalid Subtitle Track Selection.${NC}"
+        pause
+        return 0
+    fi
+    select_track=$((10#$select_track))
+    IFS=$'\t' read -r track_id track_lang track_codec track_title <<< "${subtitle_rows[select_track-1]}"
+
+    # Avoid stacked workflow prefixes without modifying the shared stripper.
+    stem="$(strip_workflow_prefixes "${vid%.*}")"
+    while [[ "$stem" == SUBSYNC_* ]]; do
+        stem="${stem#SUBSYNC_}"
+    done
+    out="SUBSYNC_${stem}.mkv"
+
+    while true; do
+        echo
+        echo -e "${CYAN} = = > Enter the desired offset in SECONDS.${NC}"
+        echo -e "${GREEN}       +3 = 3 seconds LATER; -3 = 3 seconds EARLIER.${NC}"
+        echo -e "${CYAN}       Decimals optional: 1.5 or -0.250 also accepted.${NC}"
+        prompt_menu_choice " = = > Offset Seconds (+/-) [0.=cancel]: " offset
+        is_exit_token "$offset" && return 0
+
+        # Explicit decimal syntax; no scientific notation, expressions,
+        # thousands separators, or more than 3 decimal places.
+        if [[ ! "$offset" =~ ^[+-]?([0-9]+(\.[0-9]{1,3})?|\.[0-9]{1,3})$ ]]; then
+            echo -e "${YE} = = > Invalid Offset. Examples: 3, -2, 1.5, +0.250${NC}"
+            continue
+        fi
+        milliseconds="$(LC_ALL=C awk -v seconds="$offset" 'BEGIN {printf "%.0f", seconds * 1000}')"
+        if (( milliseconds == 0 )); then
+            echo -e "${YE} = = > Zero offset changes nothing. Enter another value.${NC}"
+            continue
+        fi
+        if (( milliseconds > 86400000 || milliseconds < -86400000 )); then
+            echo -e "${YE} = = > Offset exceeds one day. Please check the entry.${NC}"
+            continue
+        fi
+
+        echo
+        echo -e "${CYAN}============================================================${NC}"
+        echo -e "${CYAN}                 SUBTITLE OFFSET PLAN                       ${NC}"
+        echo -e "${CYAN}============================================================${NC}"
+        echo -e "${CYAN} = = > Source MKV:${NC}      ${GREEN}$vid${NC}"
+        echo -e "${CYAN} = = > Subtitle Track:${NC} ${GREEN}$track_id ($track_lang / $track_codec / $track_title)${NC}"
+        echo -e "${CYAN} = = > Offset:${NC}          ${YELLOW}$offset seconds ($milliseconds ms)${NC}"
+        if (( milliseconds > 0 )); then
+            echo -e "${CYAN} = = > Effect:${NC}          Subtitles LATER"
+        else
+            echo -e "${CYAN} = = > Effect:${NC}          Subtitles EARLIER"
+        fi
+        echo -e "${CYAN} = = > Output:${NC}          ${GREEN}$out${NC}"
+        echo -e "${CYAN} = = > Other Tracks:${NC}    Stream copy / unchanged timing"
+        echo -e "${CYAN} = = > Original:${NC}        OEM/SUBSYNC archive after clean success"
+        echo
+        echo -e "${YELLOW}     1) Approve And Correct Timing${NC}"
+        echo -e "${YELLOW}     2) Change Offset${NC}"
+        echo -e "${YELLOW}     0.) Cancel${NC}"
+        prompt_menu_choice " = = > Choose [1-2 | 0.=cancel]: " approval
+        case "$approval" in
+            1) break ;;
+            2) continue ;;
+            0|0.|q|Q) return 0 ;;
+            *) echo -e "${YE} = = > Invalid Selection.${NC}" ;;
+        esac
+    done
+
+    # Never let mkvmerge replace a prior result, including failed runs.
+    if [[ -e "$out" || -L "$out" ]]; then
+        echo -e "${YE} = = > Output Already Exists. No Overwrite:${NC} ${YELLOW}$out${NC}"
+        pause
+        return 0
+    fi
+
+    # --sync is a per-INPUT-FILE option; it must appear before the source.
+    # ID comes from mkvmerge -J, and the value is integer milliseconds.
+    mkv_status=0
+    mkvmerge -o "$out" --sync "${track_id}:${milliseconds}" "$video_arg" || mkv_status=$?
+
+    case "$mkv_status" in
+        0)
+            # A clean exit + file + identifiable Matroska structure are required
+            # before Factory's stage archive is allowed to move the source.
+            if [[ -s "$out" ]] && mkvmerge -J "./$out" >/dev/null 2>&1; then
+                echo -e "${GR} = = > SUBSYNC CREATED:${NC} ${GREEN}$out${NC}"
+                if ! stage_archive_file "$vid" 'SUBSYNC'; then
+                    echo -e "${REB} = = > Output Created, But Source Archiving Failed.${NC}"
+                    echo -e "${YE} = = > Both Files Need Operator Review.${NC}"
+                    pause
+                    return 1
+                fi
+            else
+                echo -e "${REB} = = > Output Validation Failed. Source Was Not Archived.${NC}"
+                rm -f -- "$out"
+                pause
+                return 1
+            fi
+            ;;
+        1)
+            echo -e "${YE} = = > mkvmerge Reported Warnings. Source NOT Archived.${NC}"
+            echo -e "${YE} = = > Review Warning(s) and the new output before proceeding.${NC}"
+            echo -e "${YE} = = > Candidate Output (if written): ${YELLOW}$out${NC}"
+            ;;
+        *)
+            echo -e "${REB} = = > Subtitle Timing Correction Failed. Source Preserved.${NC}"
+            rm -f -- "$out"
+            ;;
+    esac
+
+    pause
+    return 0
 }
 
 # ================================================================
