@@ -1,15 +1,50 @@
-#!/usr/bin/env bash
-
+#!/bin/bash
 # -----------------------------------------------------------------------------------------
 # !!! CRITICAL:  THE #!/bin/bash SEEN ABOVE MUST BE LEFT THERE AND BE TOP FIRST
-# !!! CRITICAL:  This is the 'Shebang'. Do NOT Remove Or Comment It Out. 
-# !!! CRITICAL:   It Tells Linux To Use The Modern Bash 'Brain' To Run This Script.
+# !!! CRITICAL:  This is the 'Shebang'. Do NOT Remove Or Comment It Out.
+# !!! CRITICAL:   It Advises To Use The Modern Bash 'Brain' To Run This Script.
+# -----------------------------------------------------------------------------------------
+
+# ==============================================================================
+# #MARKER: FACTORY RELEASE IDENTITY
+# ==============================================================================
+# RELEASE: V245.05 STAGE 7  |  PREVIOUS: V245.05 STAGE 6
+# CHANGES: Per-file elapsed and batch wall-time reporting for throughput
+#          COMPAT/REKEY, consistent colored status values, and Factory's
+#          established rich presentation rule; codecs and dispatch unchanged.
+# Full release history and test results reside in the separate change manifest.
+# ==============================================================================
+FACTORY_VERSION="V245.05-S7"
+
+# ======================================================================
+# #MARKER: FACTORY DEVELOPMENT RULES
+# ======================================================================
+# REUSE FIRST: Search existing infrastructure before creating new code.
+# PRESERVE: Established behavior, interfaces, colors, and safety checks.
+# PRESENTATION: Preserve Factory's established rich color styling;
+#               retain contrasting label/value colors, semantic
+#               color meanings, and visual consistency across menus,
+#               diagnostics, progress displays, and reports.
+# EXTEND: Improve existing helpers rather than duplicate their functions.
+# EXCEPTIONS: Document why existing infrastructure cannot serve the need.
+# DISCIPLINE: Preserve commentary; avoid unrelated changes or refactoring.
+#
+# BASELINE: Incorporate all accepted changes, including user-applied
+#           hotfixes, before beginning the next development stage.
+# SCOPE: Modify only the functions and sections required by the task;
+#        inspect the final diff for unintended collateral changes.
+# REGRESSION: Verify existing behavior affected by a modification,
+#             not merely the successful operation of the new feature.
+# RELEASE: Perform syntax and relevant functional checks; document
+#          what was tested, what was not, and any remaining risks.
+# ======================================================================
+
 # -----------------------------------------------------------------------------------------
 #                  !!! FRESH SYSTEM CHECKLIST - INSTALL THESE FIRST !!!
 # -----------------------------------------------------------------------------------------
 # Copy -Without the # and space- And Run One Of These Lines In Your Terminal To Install The Tools Needed To Run The Script:
 # -----------------------------------------------------------------------------------------
-#   OLD Setup Command Or Minimal If You Are On Any Of The New *NixZ This Will Likely Be Enough
+#   LEGACY MINIMAL SETUP (insufficient for the S4+ mandatory fingerprint checks)
 # sudo apt update && sudo apt install ffmpeg bc pipx mkvtoolnix -y && pipx install "scenedetect[opencv]"
 # =========================================================================================
 # !!! FACTORY SETUP / DEPENDENCY CHECKLIST !!!
@@ -17,13 +52,14 @@
 # PURPOSE:
 # - Install the normal Linux-side tools Factory uses.
 # - Smart Media Cutter itself is NOT installed by apt or pipx.
-# - Factory prefers a portable Smart Media Cutter AppImage named:
-# TOOLBOX/smc.app
+# - Factory accepts a local smc.app or a registered central AppImage symlink.
+# - TOOLBOX is optional for ordinary standalone Triage / Clip Surgery.
 #
 # QUICK INSTALL:
 # Copy the next command WITHOUT the leading "# " and run it in a terminal:
 #
-# sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less && pipx install "scenedetect[opencv]"
+# sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less python3-opencv python3-pil python3-scipy python3-pywt && pipx install "scenedetect[opencv]"
+# python3 -m pip install --user --no-deps --break-system-packages "ImageHash==4.3.2"
 #
 # =========================================================================================
 # SMART MEDIA CUTTER / SMC.APP  https://smartmediacutter.com/
@@ -31,25 +67,17 @@
 # Factory needs ONE usable SmartCut engine for SmartCut-driven trimming
 # and template creation:
 #
-# Preferred:
-# TOOLBOX/smc.app
-#
-# Temporary emergency fallback:
-# ./smc.app
-#
-# Older fallback:
-# smartcut command available through pipx / PATH
-#
-# PORTABLE APPIMAGE SETUP:
-# 1) Obtain the Smart Media Cutter AppImage.
-# 2) Rename it exactly:
-# smc.app
-# 3) Place it inside TOOLBOX:
-# TOOLBOX/smc.app
-# 4) Make it executable:
-# chmod +x TOOLBOX/smc.app
-#
-# Factory will report a clear missing-engine warning if no usable SMC engine is found.
+# LOCAL: TOOLBOX/smc.app or ./smc.app (existing priority preserved).
+# REGISTERED: ~/.local/share/the_factory/smc.app is a tiny symbolic link to
+# an installed, executable AppImage anywhere on this machine.
+# If neither location is available, startup offers one-time registration.
+# The manufacturer's AppImage filename does not need to be changed; Factory
+# validates it and asks approval before writing the symlink. No 188 MB copy.
+# Optional SMC absence never prevents unrelated Factory operations.
+# Commercial Smart Media Cutter manages its own licensing; Factory does not.
+# The older unsupported pipx SmartCut remains excluded from engine discovery.
+# TOOLBOX is optional for Triage; it is useful for season template libraries,
+# fingerprints, knowledge and resource/backup management.
 #
 # =========================================================================================
 # TOOL DESCRIPTIONS
@@ -91,9 +119,10 @@
 # Isolated installer / runner for optional Python command-line tools.
 #
 # scenedetect[opencv]:
-# Optional  support for scene-analysis workflows.
-# Factory's normal xHash / pHash IntroFind engine is local and does not require
-# SceneDetect for ordinary template matching.                                       this isnt true anymore
+# REQUIRED at startup for scene-driven intro fingerprint passes (1-4).
+# Installed as a command with pipx; its isolated modules do not satisfy the
+# separate ordinary-python3 imports of imagehash, cv2, PIL, scipy and pywt.
+# See the global dependency help wall for complete installation guidance.
 #
 # mkvpropedit:  Is part of mkvtoolnix. [mkvtoolnix.download](https://mkvtoolnix.download/)
 # mkvtoolnix:
@@ -115,22 +144,25 @@
 # =========================================================================================
 # TOOLBOX/
 # factory.sh
-# smc.app
+# smc.app       (optional local copy; central per-user locator may be used)
 # factory.conf
 # intro_template/
 # .phash_engine.py
 # .phash_engine.stderr.log
 #
 # NOTES:
-# - TOOLBOX holds Factory infrastructure and reusable tools.
-# - Season/media folders hold the actual show files, maps, reports, and OEM backups.
+# - TOOLBOX is an OPTIONAL portable support/resource library, useful for
+#   multi-season intro templates, fingerprints and future intro knowledge.
+# - Season/media folders hold show files, maps, reports, OEM backups, and
+#   standalone factory.sh copies; no development directory is assumed.
 # - intro_template/ inside TOOLBOX is the preferred template repository.
 # - Factory may detect a working-folder intro_template/ and ask which repository
 # should be authoritative if both locations contain real template media.
 # - Most Factory workflows prefer MKV whenever practical.
 # =========================================================================================
 # INSTALL COMMAND:
-# sudo apt update && sudo apt install ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less -y && pipx install "scenedetect[opencv]"
+# sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less python3-opencv python3-pil python3-scipy python3-pywt && pipx install "scenedetect[opencv]"
+# python3 -m pip install --user --no-deps --break-system-packages "ImageHash==4.3.2"
 # -----------------------------------------------------------------------------------------
 # NOTES:
 # - ffprobe and ffplay normally come with the ffmpeg package.
@@ -269,8 +301,9 @@ resolve_factory_home() {
 	done
 
 	# 3) Standalone / lightweight fallback.
-	# Factory still runs from the working directory using system tools,
-	# pipx SmartCut, and any local resources that are available.
+	# - Factory still runs from the working directory using system tools
+	# and any local resources that are available. SmartCut missions require
+	# an accessible smc.app AppImage even in standalone mode.
 	printf '%s\n' "$SCRIPT_DIR"
 }
 
@@ -334,7 +367,7 @@ SMARTCUT_SESSION_CONFIG_FILE="${SMARTCUT_SESSION_CONFIG_FILE:-$FACTORY_HOME/.fac
 #   These are cosmetic / display-facing colors and may be remapped by twisted().
 #
 # - FIXED SEMANTIC WARNING COLORS:
-#     RE REB YE YEB GR BW
+#     RE REB YE YEB GR BW CY
 #   These are reserved for true meaning-based warnings / verdicts and must NOT
 #   be remapped by twisted(). Use these for:
 #     GR = SAFE / PASS / OK
@@ -343,9 +376,10 @@ SMARTCUT_SESSION_CONFIG_FILE="${SMARTCUT_SESSION_CONFIG_FILE:-$FACTORY_HOME/.fac
 #     RE = RISK / FAIL / DANGER / DESTRUCTIVE
 #    REB = Red Blinking
 #     BW = wording or effects or reserved for future
+#     CY = STABLE CYAN / INFO, including Smart Media Cutter attribution
 # RULE:
 # - Use ${RED}/${YELLOW}/${GREEN}/etc for decorative or general display output
-# - Use ${RE}/${REB}/${YE}/${YEB}/${GR}/${BW} for any output where the actual meaning of the color
+# - Use ${RE}/${REB}/${YE}/${YEB}/${GR}/${BW}/${CY} for any output where the actual meaning of the color
 #   must remain trustworthy even if a theme or random twist is active
 # ==============================================================================
 
@@ -370,6 +404,7 @@ init_base_colors() {
     YEB=$'\033[5;1;33m'    # Blinking Bold Yellow (Stable Warning)
     GR=$'\033[1;32m'    # Solid Bold Green (All Clear)
     BW=$'\033[1;37m'    # Bright White
+    CY=$'\033[1;36m'    # Stable Bold Cyan (Info / Smart Media Cutter Credit)
 }
 
 ansi_color() {
@@ -432,6 +467,7 @@ apply_color_map() {
     YEB=$'\033[5;1;33m'    # Blinking Bold Yellow (Stable Warning)
     GR=$'\033[1;32m'    # Solid Bold Green (All Clear)
     BW=$'\033[1;37m'    # Bright White
+    CY=$'\033[1;36m'    # Stable Bold Cyan (Info / Smart Media Cutter Credit)
 
 }
 
@@ -590,6 +626,7 @@ show_current_color_map() {
 	echo -e "     ${YEB}YEB = Blinking CAUTION / NOTICE${NC}"
 	echo -e "     ${RE}RE = RISK / FAIL / DANGER${NC}"
 	echo -e "     ${REB}REB = Blinking RISK / FAIL / DANGER${NC}"
+	echo -e "     ${CY}CY = STABLE CYAN / INFO${NC}"
 	echo
 }
 
@@ -635,7 +672,7 @@ init_base_colors
 #
 # NOTES:
 # - Standard display colors may be remapped
-# - Semantic warning colors RE/YE/GR remain fixed
+# - Semantic warning colors RE/YE/GR and informational CY remain fixed
 # - This menu is cosmetic-facing and safe to expose under Advanced Tools
 # ==============================================================================
 
@@ -1007,8 +1044,11 @@ REKEY_SHRINK_WARN_PERCENT=15
 TARGET_MAX_GROWTH=10
 TARGET_MAX_SHRINK=5
 REKEY_CRF=24
+# Independent compatibility-conversion quality target. 19 was the successful
+# single-episode pilot. This does not alter REKEY_CRF or REKEY's short GOP.
+COMPAT_CRF=19
 ARRAY_MAX_JOBS=2
-smartcut_load_sticky_session
+# smartcut_load_sticky_session  # MOVED BELOW factory_display_path()
 
 # - Helpers
 
@@ -1039,7 +1079,15 @@ factory_display_path() {
 
 	case "$p" in
 		"$FACTORY_HOME"/*)
-			printf 'TOOLBOX/%s\n' "${p#"$FACTORY_HOME"/}"
+			# Only a real TOOLBOX resource home earns the TOOLBOX/ prefix.
+			# A standalone Factory home may simply be the script directory.
+			if [[ "$(basename -- "$FACTORY_HOME")" == "TOOLBOX" ]]; then
+				printf 'TOOLBOX/%s\n' "${p#"$FACTORY_HOME"/}"
+			elif [[ "$p" == "$FACTORY_WORKDIR"/* ]]; then
+				printf './%s\n' "${p#"$FACTORY_WORKDIR"/}"
+			else
+				printf '%s\n' "$p"
+			fi
 			return 0
 			;;
 		"$FACTORY_WORKDIR"/*)
@@ -1050,6 +1098,9 @@ factory_display_path() {
 
 	printf '%s\n' "$p"
 }
+
+# Load saved SmartCut settings after the path-display helper exists.
+smartcut_load_sticky_session
 
 # ================================================================
 # #MARKER: TEMPLATE PATH DISPLAY / MAP NORMALIZER
@@ -1612,6 +1663,21 @@ format_seconds_hms() {
 
 		printf "%02d:%02d:%06.3f", h, m, s
 	}'
+}
+
+# ========================================================
+# #MARKER: COMPLETED JOB ELAPSED TIME DISPLAY
+# ========================================================
+# Format integer wall-clock seconds for final reports, not live progress.
+# The existing format_seconds_hms() remains unchanged for other callers.
+format_elapsed_compact() {
+	local seconds="${1:-0}"
+	[[ "$seconds" =~ ^[0-9]+$ ]] || seconds=0
+	if (( seconds >= 3600 )); then
+		printf '%dh %02dm %02ds' "$((seconds / 3600))" "$(((seconds % 3600) / 60))" "$((seconds % 60))"
+	else
+		printf '%dm %02ds' "$((seconds / 60))" "$((seconds % 60))"
+	fi
 }
 
 # ========================================================
@@ -2534,11 +2600,15 @@ run_batch_normalizer_adaptive() {
 	echo
 	echo -e "${CYAN}==========================================================${NC}"
 	echo -e "${GREEN} = = > Adaptive Batch Normalization Pass Complete.${NC}"
-	echo -e "${CYAN} = = > Successful New REKEY Files:${NC} $success_count"
-	echo -e "${CYAN} = = > Skipped Existing REKEY Files:${NC} $skip_count"
-	echo -e "${CYAN} = = > Failed Normalizations:${NC} $fail_count"
+	echo -e "${CYAN} = = > Successful New REKEY Files:${NC} ${GR}$success_count${NC}"
+	echo -e "${CYAN} = = > Skipped Existing REKEY Files:${NC} ${YELLOW}$skip_count${NC}"
+	if (( fail_count > 0 )); then
+		echo -e "${CYAN} = = > Failed Normalizations:${NC} ${RE}$fail_count${NC}"
+	else
+		echo -e "${CYAN} = = > Failed Normalizations:${NC} ${GR}$fail_count${NC}"
+	fi
 	echo -e "${CYAN} = = > Final Rolling CRF:${NC} ${YELLOW}$rolling_crf${NC}"
-	echo -e "${CYAN} = = > Outputs:${NC} REKEY_*.mkv"
+	echo -e "${CYAN} = = > Outputs:${NC} ${GR}REKEY_*.mkv${NC}"
 	echo -e "${CYAN}==========================================================${NC}"
 
 	register_new_rekeys_after_batch_normalizer
@@ -2570,25 +2640,61 @@ run_batch_normalizer_throughput_worker() {
 	local batch_rekey_crf="$2"
 	local status_dir="$3"
 	local slot_id="$4"
+	local policy="${5:-REKEY}"
 
 	local out
 	local status_file
 
-	out="REKEY_$(basename "${src%.*}").mkv"
 	status_file="${status_dir}/${slot_id}.status"
+	if [[ "$policy" == "COMPAT" ]]; then
+		out="COMPAT_$(basename "${src%.*}").mkv"
+		# Never overwrite, truncate or remove an existing compatibility output.
+		# A valid completed conversion may be skipped; a conflict is a FAIL.
+		if [[ -e "$out" || -L "$out" ]]; then
+			if compatibility_output_verified "$src" "$out"; then
+				printf '%s|%s|%s\n' "SKIP" "$src" "$out" > "$status_file"
+				return 0
+			fi
+			printf '%s|%s|\n' "FAIL" "$src" > "$status_file"
+			return 1
+		fi
+		if normalize_video_compatibility_file "$src" "$batch_rekey_crf" "$out" "1"; then
+			printf '%s|%s|%s\n' "OK" "$src" "$out" > "$status_file"
+			return 0
+		fi
+		printf '%s|%s|\n' "FAIL" "$src" > "$status_file"
+		return 1
+	fi
 
+	# Original REKEY path unchanged: safe cached skip and short-GOP builder.
+	out="REKEY_$(basename "${src%.*}").mkv"
 	if is_valid_video_file "$out"; then
 		printf '%s|%s|%s\n' "SKIP" "$src" "$out" > "$status_file"
 		return 0
 	fi
-
 	if normalize_cut_friendly_file "$src" "$batch_rekey_crf" "$out" "1"; then
 		printf '%s|%s|%s\n' "OK" "$src" "$out" > "$status_file"
 		return 0
 	fi
-
 	printf '%s|%s|\n' "FAIL" "$src" > "$status_file"
 	return 1
+}
+
+# ========================================================
+# #MARKER: THROUGHPUT PER-FILE ELAPSED SIDECAR
+# ========================================================
+# Wrap the unchanged worker and record each job's actual wall-clock seconds.
+# Sidecars are keyed to the existing status slot, so concurrent jobs cannot
+# mix their times. The established .status fields and return codes are intact.
+run_batch_normalizer_throughput_timed_worker() {
+	local started_ts ended_ts elapsed_seconds rc=0
+	started_ts="$(date +%s)"
+	run_batch_normalizer_throughput_worker "$@" || rc=$?
+	ended_ts="$(date +%s)"
+	elapsed_seconds=$(( ended_ts - started_ts ))
+	(( elapsed_seconds < 0 )) && elapsed_seconds=0
+	printf '%s\n' "$elapsed_seconds" > "${3}/${4}.elapsed"
+	return "$rc"
 }
 
 # =========================
@@ -2600,6 +2706,7 @@ run_batch_normalizer_throughput_worker() {
 # DESIGN RULES:
 # - Every file starts from the SAME batch CRF
 # - No cross-file rolling updates
+# - COMPAT reuses this runner without REKEY registration or forced keyframes
 # - Throughput is controlled by max_jobs
 # - Parent tallies results after all workers finish
 #
@@ -2612,11 +2719,20 @@ run_batch_normalizer_throughput_worker() {
 # =========================
 run_batch_normalizer_throughput() {
 	local max_jobs="$1"
-	shift
+	local policy="${2:-REKEY}"
+	shift 2
 	local -a norm_sources=("$@")
 
-	local total idx f
+	local total idx f source_profile
 	local batch_rekey_crf="$REKEY_CRF"
+	local product_label="REKEY"
+	if [[ "$policy" == "COMPAT" ]]; then
+		batch_rekey_crf="$COMPAT_CRF"
+		product_label="COMPAT"
+	elif [[ "$policy" != "REKEY" ]]; then
+		echo -e "${REB} = = > Unknown Batch Encoding Policy:${NC} $policy"
+		return 1
+	fi
 	local success_count=0
 	local fail_count=0
 	local skip_count=0
@@ -2626,7 +2742,8 @@ run_batch_normalizer_throughput() {
 	local running_jobs=0
 	local running=0
 	local status_file
-	local line state src out
+	local line state src out elapsed_file elapsed_seconds
+	local batch_started_ts batch_ended_ts batch_wall_seconds
 
 	# ========================================================
 	# THROUGHPUT STATUS HEARTBEAT COUNTERS
@@ -2655,20 +2772,45 @@ run_batch_normalizer_throughput() {
 	echo -e "${CYAN}        THROUGHPUT MODE :: FIXED-CRF CONCURRENCY          ${NC}"
 	echo -e "${CYAN}==========================================================${NC}"
 	echo -e "${CYAN} = = > Mode:${YELLOW} Parallel${NC}"
+	echo -e "${CYAN} = = > Encoding Policy:${NC} ${YELLOW}$policy${NC}"
 	echo -e "${CYAN} = = > Fixed Batch CRF:${NC} ${YELLOW}$batch_rekey_crf${NC}"
 	echo -e "${CYAN} = = > Max Parallel Jobs:${NC} ${YELLOW}$max_jobs${NC}"
 	echo -e "${CYAN} = = > Files In Scope:${NC} ${YELLOW}$total${NC}"
 	echo -e "${CYAN} = = > Cross-File Learning:${NC} ${YELLOW}Disabled${NC}"
 	echo
 
+	# One parent stopwatch spans concurrent workers; never sum worker times.
+	batch_started_ts="$(date +%s)"
 	for ((idx=0; idx<total; idx++)); do
 		f="${norm_sources[$idx]}"
 		slot_id=$((idx + 1))
 		queued_count=$((idx + 1))
 
 		echo -e "${CYAN} = = > Processing File $slot_id Of $total:${NC} ${GREEN}$f${NC}"
+		if [[ "$policy" == "COMPAT" ]]; then
+			source_profile="$(compatibility_source_profile "$f")" || source_profile="HEVC / video metadata unavailable"
+			echo -e "${CYAN} = = > COMPAT Source Profile:${NC} ${YELLOW}$source_profile${NC}"
+		fi
 
-		run_batch_normalizer_throughput_worker "$f" "$batch_rekey_crf" "$status_dir" "$slot_id" &
+		# One COMPAT source: give the operator the existing progress spinner.
+		# Keep the worker's quiet encoding mode and the shared status-file tally.
+		# Multi-file COMPAT and all REKEY jobs retain their original dispatch.
+		if [[ "$policy" == "COMPAT" ]] && (( total == 1 )); then
+			# Keep any earlier operation's progress/ETA counters out of this
+			# one-file display, without resetting their calling-shell values.
+			local PROGRESS_DONE_COUNT=0 PROGRESS_TOTAL_SECONDS=0 PROGRESS_TOTAL_FILES=0
+			local PROGRESS_CURRENT_INDEX=0 PROGRESS_LAST_ELAPSED=0
+			if ! run_with_progress "Compatibility Convert: $(basename "$f")" \
+				run_batch_normalizer_throughput_timed_worker "$f" "$batch_rekey_crf" "$status_dir" "$slot_id" "$policy" \
+				|| [[ ! -s "$status_dir/$slot_id.status" ]]; then
+				# Preserve the existing summary contract even if the worker exits
+				# abnormally before writing its status file.
+				printf 'FAIL|%s|\n' "$f" > "$status_dir/$slot_id.status"
+			fi
+			continue
+		fi
+
+		run_batch_normalizer_throughput_timed_worker "$f" "$batch_rekey_crf" "$status_dir" "$slot_id" "$policy" &
 		((running_jobs+=1)) || :
 
 		# ====================================================
@@ -2706,6 +2848,9 @@ run_batch_normalizer_throughput() {
 	done
 
 	wait || :
+	batch_ended_ts="$(date +%s)"
+	batch_wall_seconds=$(( batch_ended_ts - batch_started_ts ))
+	(( batch_wall_seconds < 0 )) && batch_wall_seconds=0
 	printf '\r\033[2K' >&2
 	echo >&2
 
@@ -2721,7 +2866,7 @@ run_batch_normalizer_throughput() {
 
 		case "$state" in
 			OK)
-				echo -e "${GREEN} = = > Created:${NC} ${CYAN}$out${NC}"
+				echo -e "${CYAN} = = > Created:${NC} ${GR}$out${NC}"
 				((success_count+=1)) || :
 				;;
 			SKIP)
@@ -2729,7 +2874,7 @@ run_batch_normalizer_throughput() {
 				((skip_count+=1)) || :
 				;;
 			FAIL)
-				echo -e "${REB} = = > Failed:${NC} ${GREEN}$src${NC}"
+				echo -e "${REB} = = > Failed:${NC} ${RE}$src${NC}"
 				((fail_count+=1)) || :
 				;;
 			*)
@@ -2737,6 +2882,16 @@ run_batch_normalizer_throughput() {
 				((fail_count+=1)) || :
 				;;
 		esac
+
+		# Show a file's actual elapsed time, including skipped/failed work.
+		# A missing sidecar never prevents the normal status tally.
+		elapsed_file="${status_file%.status}.elapsed"
+		if [[ -r "$elapsed_file" ]]; then
+			elapsed_seconds="$(<"$elapsed_file")"
+			if [[ "$elapsed_seconds" =~ ^[0-9]+$ ]]; then
+				echo -e "${CYAN}       Processing Time:${NC} ${YELLOW}$(format_elapsed_compact "$elapsed_seconds")${NC}"
+			fi
+		fi
 	done
 
 	rm -rf -- "$status_dir"
@@ -2744,16 +2899,26 @@ run_batch_normalizer_throughput() {
 	echo
 	echo -e "${CYAN}==========================================================${NC}"
 	echo -e "${GREEN} = = > Throughput Batch Normalization Pass Complete.${NC}"
-	echo -e "${CYAN} = = > Successful New REKEY Files:${NC} $success_count"
-	echo -e "${CYAN} = = > Skipped Existing REKEY Files:${NC} $skip_count"
-	echo -e "${CYAN} = = > Failed Normalizations:${NC} $fail_count"
+	echo -e "${CYAN} = = > Successful New ${product_label} Files:${NC} ${GR}$success_count${NC}"
+	echo -e "${CYAN} = = > Skipped Existing ${product_label} Files:${NC} ${YELLOW}$skip_count${NC}"
+	if (( fail_count > 0 )); then
+		echo -e "${CYAN} = = > Failed Normalizations:${NC} ${RE}$fail_count${NC}"
+	else
+		echo -e "${CYAN} = = > Failed Normalizations:${NC} ${GR}$fail_count${NC}"
+	fi
 	echo -e "${CYAN} = = > Fixed Batch CRF Used:${NC} ${YELLOW}$batch_rekey_crf${NC}"
-	echo -e "${CYAN} = = > Outputs:${NC} REKEY_*.mkv"
+	echo -e "${CYAN} = = > Outputs:${NC} ${GR}${product_label}_*.mkv${NC}"
+	echo -e "${CYAN} = = > Total Batch Wall Time:${NC} ${YELLOW}$(format_elapsed_compact "$batch_wall_seconds")${NC}"
 	echo -e "${CYAN}==========================================================${NC}"
 
-	register_new_rekeys_after_batch_normalizer
+	if [[ "$policy" == "REKEY" ]]; then
+		register_new_rekeys_after_batch_normalizer
+	else
+		echo -e "${CYAN} = = > Compatibility copies are not authorized as cut-friendly REKEY sources.${NC}"
+		echo -e "${YELLOW} = = > Originals remain untouched. Review playback and SmartCut before cleanup.${NC}"
+	fi
 	pause
-	return 0
+	(( fail_count == 0 ))
 }
 
 # ================================================================
@@ -3110,14 +3275,33 @@ audiolevel_two_pass_filter() {
 		"$input_i" "$input_tp" "$input_lra" "$input_thresh" "$target_offset"
 }
 
+# ================================================================
+# #MARKER: AUDIOLEVEL STANDALONE CODEC / OUTPUT EXTENSION SELECTION
+# ================================================================
+# PURPOSE:
+# - Select the appropriate encoder and output extension for an audio input.
+# - Return both choices through the caller-provided Bash namerefs.
+#
+# NAMEREF SAFETY:
+# - The caller supplies its output variable name (normally "ext") as $2.
+# - Never declare a helper-local variable with that same name: Bash's
+#   dynamically scoped nameref will then assign to the helper's local
+#   instead of the caller's output variable. With set -u, the caller's
+#   later use of ${ext} fails as an unbound variable.
+# - Keep "source_ext" distinct from the caller's output variable "ext".
+#
+# CALLERS:
+# - Standalone AudioLevel normalization / manual gain / recommended repair.
+# - Playlist AudioLevel normalization of standalone audio entries.
+# ================================================================
 audiolevel_standalone_codec_args() {
 	local file="$1"
 	local -n _ext_ref=$2
 	local -n _codec_ref=$3
-	local ext="${file##*.}"
-	ext="${ext,,}"
+	local source_ext="${file##*.}"
+	source_ext="${source_ext,,}"
 
-	case "$ext" in
+	case "$source_ext" in
 		flac)
 			_ext_ref="flac"
 			_codec_ref=(-c:a flac)
@@ -5818,7 +6002,7 @@ prepare_collect_rekey_scope_targets() {
 
     local f
     for f in "${vids[@]}"; do
-        [[ "$f" =~ ^(REKEY_|SMC_|BARFIX_|SUBPACKED_|OEM_|OEM_) ]] && continue
+        [[ "$f" =~ ^(REKEY_|COMPAT_|SMC_|BARFIX_|SUBPACKED_|OEM_|OEM_) ]] && continue
         printf '%s\n' "$f"
     done
 }
@@ -6482,7 +6666,6 @@ run_video_truth_probe() {
 # =========================
 run_video_truth_probe_menu() {
 	local -a vids=()
-	local chosen=""
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
@@ -6496,29 +6679,14 @@ run_video_truth_probe_menu() {
 		return 0
 	fi
 
-	while true; do
-		clear
-		echo -e "${CYAN}================================================${NC}"
-		echo -e "${CYAN}             VIDEO TRUTH PROBE PICKER           ${NC}"
-		echo -e "${CYAN}================================================${NC}"
-		echo
-		echo -e "${CYAN} = = > Select A Video To Inspect:${NC}${GREEN}"
-		echo
-
-		select chosen in "${vids[@]}"; do
-			if [[ -n "${chosen:-}" ]]; then
-				echo -e "${NC}"
-				run_video_truth_probe "$chosen"
-				pause
-				return 0
-			fi
-
-			echo
-			echo -e "${REB} = = > Invalid Selection.${NC}"
-			echo
-			break
-		done
-	done
+	# Reuse Factory's existing colored one-file picker. Do not change
+	# Media Truth Probe's eligible extension list or probe behavior.
+	if ! pick_one_template_source vids "MEDIA TRUTH PROBE / SELECT VIDEO"; then
+		echo -e "${YE} = = > Media Truth Probe Cancelled.${NC}"
+		return 0
+	fi
+	run_video_truth_probe "${vids[0]}"
+	pause
 }
 
 # ================================================================
@@ -7429,6 +7597,20 @@ collection_detox_undo_playlist_repairs() {
 }
 
 
+# ========================================================
+# #MARKER: COLLECTION DETOX STALE-PLAN DIRECTORY GUARD
+# ========================================================
+# Never execute a rename inside Factory's own TOOLBOX, intro_template, or
+# Collection Detox report trees, even if an old saved plan lists such a path.
+collection_detox_path_is_protected() {
+    local p="/${1#/}"
+    p="${p,,}"
+    case "$p" in
+        */intro_template/*|*/toolbox/*|*/reports/collection_detox/*) return 0 ;;
+    esac
+    return 1
+}
+
 collection_detox_execute_plan() {
 	local run_dir="$1"
 	local scan_root="$2"
@@ -7605,6 +7787,15 @@ collection_detox_execute_plan() {
 			[[ "$status" == "STATUS" ]] && continue
 			[[ "$status" == "PENDING" ]] || continue
 
+			# Saved plans from older versions may include protected resources.
+			if collection_detox_path_is_protected "$old_path" ||
+			   collection_detox_path_is_protected "$new_path"; then
+				printf '%s|%s|%s|%s|%s|%s\n' \
+					'SKIPPED_PROTECTED' "$old_path" "$new_path" "$source" 'FACTORY_DIRECTORY' "$notes" >> "$exec_log"
+				((skipped+=1)) || :
+				continue
+			fi
+
 			if [[ ! -e "$old_path" ]]; then
 				printf '%s|%s|%s|%s|%s|%s\n' \
 					"SKIPPED_MISSING_SOURCE" "$old_path" "$new_path" "$source" "SOURCE_MISSING" "$notes" >> "$exec_log"
@@ -7690,6 +7881,15 @@ collection_detox_execute_plan() {
 
 				row_dir="$(dirname "$old_path")"
 				[[ "$row_dir" == "$current_dir" ]] || continue
+
+				# Same protection in folder-by-folder execution.
+				if collection_detox_path_is_protected "$old_path" ||
+				   collection_detox_path_is_protected "$new_path"; then
+					printf '%s|%s|%s|%s|%s|%s\n' \
+						'SKIPPED_PROTECTED' "$old_path" "$new_path" "$source" 'FACTORY_DIRECTORY' "$notes" >> "$exec_log"
+					((skipped+=1)) || :
+					continue
+				fi
 
 				if [[ ! -e "$old_path" ]]; then
 					printf '%s|%s|%s|%s|%s|%s\n' \
@@ -7815,11 +8015,14 @@ collection_detox_make_run_dir() {
 collection_detox_find_files() {
 	local scan_root="$1"
 
+	# #MARKER: COLLECTION DETOX FACTORY DIRECTORY PROTECTION
+	# Recursive scanning is for media, not Factory's own resources. Exclude
+	# intro_template and TOOLBOX directories (any level, any case), including
+	# their contents. Keep the original Detox report tree excluded as well.
+	# The exact same finder feeds BOTH planning passes and playlist review.
 	find "$scan_root" \
-		\( -path "$scan_root/reports/COLLECTION_DETOX" -o \
-		   -path "$scan_root/reports/COLLECTION_DETOX/*" -o \
-		   -path "$scan_root/TOOLBOX" -o \
-		   -path "$scan_root/TOOLBOX/*" \) -prune -o \
+		\( -type d \( -iname 'intro_template' -o -iname 'toolbox' \) -o \
+		   -path "$scan_root/reports/COLLECTION_DETOX" \) -prune -o \
 		-type f -print0 \
 		| LC_ALL=C sort -z
 }
@@ -7908,14 +8111,17 @@ collection_detox_build_show_prefix() {
 	printf '%s\n' "$prefix"
 }
 
+# #MARKER: COLLECTION DETOX EPISODE AUTHORITY CSV ROW PARSER
+# Writes to caller-provided variables via printf -v. Internal local names MUST
+# differ from the caller's destination names (Bash uses dynamic local scoping).
 collection_detox_parse_episode_authority_row() {
 	local line="$1"
 	local __ep_var="$2"
 	local __title_var="$3"
 
-	local raw_ep="" raw_title=""
+	local raw_ep="" parsed_raw_title=""
 	local -a fields=()
-	local old_ifs field clean_field ep_code idx title_start
+	local old_ifs field clean_field parsed_ep_code idx title_start
 
 	line="${line//$'\r'/}"
 	line="$(printf '%s\n' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
@@ -7933,8 +8139,8 @@ collection_detox_parse_episode_authority_row() {
 	# S02E01.In.My.Time.Of.Dying
 	if [[ "$line" =~ ^[Ss][0-9]{1,2}[Ee][0-9]{1,2}\. ]]; then
 		raw_ep="${line%%.*}"
-		raw_title="${line#*.}"
-		raw_title="${raw_title//./ }"
+		parsed_raw_title="${line#*.}"
+		parsed_raw_title="${parsed_raw_title//./ }"
 	else
 		# Prefer comma, then pipe, then tab.
 		if [[ "$line" == *","* ]]; then
@@ -7965,12 +8171,12 @@ collection_detox_parse_episode_authority_row() {
 		title_start=$((idx + 1))
 
 		# Title is everything after the episode field, rejoined with comma.
-		raw_title=""
+		parsed_raw_title=""
 		for ((i=title_start; i<${#fields[@]}; i++)); do
-			if [[ -z "$raw_title" ]]; then
-				raw_title="${fields[$i]}"
+			if [[ -z "$parsed_raw_title" ]]; then
+				parsed_raw_title="${fields[$i]}"
 			else
-				raw_title="${raw_title},${fields[$i]}"
+				parsed_raw_title="${parsed_raw_title},${fields[$i]}"
 			fi
 		done
 	fi
@@ -7978,16 +8184,16 @@ collection_detox_parse_episode_authority_row() {
 	raw_ep="${raw_ep//\"/}"
 	raw_ep="${raw_ep//[[:space:]]/}"
 
-	raw_title="${raw_title%\"}"
-	raw_title="${raw_title#\"}"
-	raw_title="$(printf '%s\n' "$raw_title" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+	parsed_raw_title="${parsed_raw_title%\"}"
+	parsed_raw_title="${parsed_raw_title#\"}"
+	parsed_raw_title="$(printf '%s\n' "$parsed_raw_title" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 
-	[[ -n "$raw_title" ]] || return 1
+	[[ -n "$parsed_raw_title" ]] || return 1
 
-	ep_code="$(collection_detox_extract_epcode "$raw_ep" 2>/dev/null)" || return 1
+	parsed_ep_code="$(collection_detox_extract_epcode "$raw_ep" 2>/dev/null)" || return 1
 
-	printf -v "$__ep_var" '%s' "$ep_code"
-	printf -v "$__title_var" '%s' "$raw_title"
+	printf -v "$__ep_var" '%s' "$parsed_ep_code"
+	printf -v "$__title_var" '%s' "$parsed_raw_title"
 	return 0
 }
 
@@ -10293,7 +10499,11 @@ trim_working_path_display() {
 			return 0
 			;;
 		"$FACTORY_HOME"/*)
-			printf 'TOOLBOX/%s\n' "${path#"$FACTORY_HOME"/}"
+			if [[ "$(basename -- "$FACTORY_HOME")" == "TOOLBOX" ]]; then
+				printf 'TOOLBOX/%s\n' "${path#"$FACTORY_HOME"/}"
+			else
+				printf '%s\n' "$path"
+			fi
 			return 0
 			;;
 		"$HOME"/*)
@@ -10514,8 +10724,8 @@ build_audio_waveform_fingerprint() {
 		"$tmp_raw"
 	then
 		rm -f -- "$tmp_raw" "$fingerprint"
-		echo -e "${YE} = = > Audio Fingerprint Could Not Decode Template Audio.${NC}"
-		return 0
+		echo -e "${REB} = = > Audio Fingerprint Could Not Decode Template Audio.${NC}"
+		return 1
 	fi
 
 	if ! python3 - "$tmp_raw" "$fingerprint" <<'PY'
@@ -10592,11 +10802,15 @@ with output_path.open("w", newline="") as handle:
 PY
 	then
 		rm -f -- "$tmp_raw" "$fingerprint"
-		echo -e "${YE} = = > Audio Fingerprint Could Not Build A Usable Signature.${NC}"
-		return 0
+		echo -e "${REB} = = > Audio Fingerprint Could Not Build A Usable Signature.${NC}"
+		return 1
 	fi
 
 	rm -f -- "$tmp_raw"
+	if [[ ! -s "$fingerprint" ]]; then
+		echo -e "${REB} = = > Audio Fingerprint File Was Not Created.${NC}"
+		return 1
+	fi
 
 	echo -e "${GR} = = > Audio Fingerprint Created:${NC} ${GREEN}$(factory_display_path "$fingerprint")${NC}"
 	return 0
@@ -10876,69 +11090,82 @@ run_intro_template_fingerprint_report() {
 	local dark_vision_file=""
 	local temporal_signature=""
 	local black_log=""
-	local scene_status=0
+	local report_temp=""
+	local temporal_status=0
 	local -a templates=()
+	local approved_template="${1:-}"
 
 	resolve_intro_template_authority || return 1
 
-	shopt -s nullglob nocaseglob
-	templates=(
-		"$INTRO_TEMPLATE_DIR"/intro*.mkv
-	)
-	shopt -u nullglob nocaseglob
-
-	if (( ${#templates[@]} == 0 )); then
-		echo -e "${YE} = = > No Intro Template Found In:${NC} ${YELLOW}$(factory_display_path "$INTRO_TEMPLATE_DIR")${NC}"
-		pause
-		return 0
-	fi
-
-	if (( ${#templates[@]} == 1 )); then
-		template="${templates[0]}"
-	else
-		echo
-		echo -e "${CYAN}============================================================${NC}"
-		echo -e "${CYAN}             INTRO TEMPLATE FINGERPRINT PICKER              ${NC}"
-		echo -e "${CYAN}============================================================${NC}"
-		echo
-
-		local i choice
-
-		for i in "${!templates[@]}"; do
-			printf '%b%5d)%b %b%s%b\n' \
-				"$YELLOW" "$((i + 1))" "$NC" \
-				"$GREEN" "$(factory_display_path "${templates[$i]}")" "$NC"
-		done
-
-		echo
-		prompt_menu_choice \
-			" = = > Select Template [1-${#templates[@]} | 0.=return]: " \
-			choice
-
-		if is_exit_token "$choice"; then
-			return 0
+	if [[ -n "$approved_template" ]]; then
+		# The builder supplied the EXACT user-approved output. Never fall
+		# through to the normal first-match or multi-template picker.
+		if [[ ! -s "$approved_template" ]]; then
+			echo -e "${REB} = = > Approved Template Missing:${NC} ${YELLOW}$approved_template${NC}"
+			return 1
 		fi
+		# Resolve a path in place, without moving any template file.
+		template="$approved_template"
+	else
+		shopt -s nullglob nocaseglob
+		templates=(
+			"$INTRO_TEMPLATE_DIR"/intro*.mkv
+		)
+		shopt -u nullglob nocaseglob
 
-		if [[ ! "$choice" =~ ^[0-9]+$ ]] ||
-		   (( choice < 1 || choice > ${#templates[@]} )); then
-			echo -e "${REB} = = > Invalid Template Selection.${NC}"
+		if (( ${#templates[@]} == 0 )); then
+			echo -e "${YE} = = > No Intro Template Found In:${NC} ${YELLOW}$(factory_display_path "$INTRO_TEMPLATE_DIR")${NC}"
 			pause
 			return 0
 		fi
 
-		template="${templates[$((choice - 1))]}"
-	fi
+		if (( ${#templates[@]} == 1 )); then
+			template="${templates[0]}"
+		else
+			echo
+			echo -e "${CYAN}============================================================${NC}"
+			echo -e "${CYAN}             INTRO TEMPLATE FINGERPRINT PICKER              ${NC}"
+			echo -e "${CYAN}============================================================${NC}"
+			echo
+
+			local i choice
+
+			for i in "${!templates[@]}"; do
+				printf '%b%5d)%b %b%s%b\n' \
+					"$YELLOW" "$((i + 1))" "$NC" \
+					"$GREEN" "$(factory_display_path "${templates[$i]}")" "$NC"
+			done
+
+			echo
+			prompt_menu_choice \
+				" = = > Select Template [1-${#templates[@]} | 0.=return]: " \
+				choice
+
+			if is_exit_token "$choice"; then
+				return 0
+			fi
+
+			if [[ ! "$choice" =~ ^[0-9]+$ ]] ||
+			   (( choice < 1 || choice > ${#templates[@]} )); then
+				echo -e "${REB} = = > Invalid Template Selection.${NC}"
+				pause
+				return 0
+			fi
+
+			template="${templates[$((choice - 1))]}"
+		fi
+	fi  # explicit approved template bypasses the normal picker
 
 	duration="$(get_file_duration_seconds "$template" 2>/dev/null || true)"
 
 	if [[ -z "$duration" || ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
 		echo -e "${REB} = = > Could Not Read Template Duration.${NC}"
 		pause
-		return 0
+		return 1
 	fi
 
 	template_base="$(basename "${template%.*}")"
-	report="${INTRO_TEMPLATE_DIR}/${template_base}.fingerprint.txt"
+	report="$(dirname -- "$template")/${template_base}.fingerprint.txt"
 
 	tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/factory_intro_fingerprint.XXXXXX")"
 	scene_csv="$tmpdir/scenes.csv"
@@ -10948,17 +11175,18 @@ run_intro_template_fingerprint_report() {
 	dark_vision_file="$tmpdir/dark_vision.mkv"
 	temporal_signature="$tmpdir/temporal_signature.csv"
 	black_log="$tmpdir/blackdetect.log"
+	report_temp="$tmpdir/intro.fingerprint.txt"
 
 	trap '[[ -n "${tmpdir:-}" ]] && rm -rf -- "$tmpdir"; trap - RETURN' RETURN
 
-	clear
+	# clear    # TEMP: Preserve Stage 3/4 fingerprint diagnostic scrollback
 	echo -e "${CYAN}============================================================${NC}"
 	echo -e "${CYAN}          INTRO TEMPLATE STRUCTURAL FINGERPRINT             ${NC}"
 	echo -e "${CYAN}============================================================${NC}"
 	echo
 	echo -e "${CYAN} = = > Template:${NC} ${GREEN}$(factory_display_path "$template")${NC}"
 	echo -e "${CYAN} = = > Duration:${NC} ${YELLOW}${duration}s${NC}"
-	echo -e "${CYAN} = = > Press ${YEB}-> Q <-${NC}${CYAN} To Get Out Of The Reader:${NC}"
+	echo -e "${CYAN} = = > Fingerprint Report Will Be Saved Without Opening A Reader.${NC}"
 	echo
 
 	# ------------------------------------------------------------
@@ -10966,7 +11194,8 @@ run_intro_template_fingerprint_report() {
 	# ------------------------------------------------------------
 	echo -e "${CYAN} = = > Mapping Black / Near-Black Ranges...${NC}"
 
-	ffmpeg \
+	# Keep FFmpeg's exit status rather than losing it inside a pipe to sed.
+	if ! ffmpeg \
 		-hide_banner \
 		-loglevel info \
 		-nostdin \
@@ -10974,86 +11203,101 @@ run_intro_template_fingerprint_report() {
 		-vf "blackdetect=d=0.20:pix_th=0.10" \
 		-an \
 		-f null - \
-		2>&1 |
-			sed -nE '
-				s/.*black_start:([0-9.]+)[[:space:]]+black_end:([0-9.]+)[[:space:]]+black_duration:([0-9.]+).*/\1,\2,\3/p
-			' > "$black_log"
+		>/dev/null 2>"$tmpdir/blackdetect.stderr"; then
+		echo -e "${REB} = = > Fingerprint Black-Range Mapping Failed.${NC}"
+		tail -n 12 -- "$tmpdir/blackdetect.stderr" >&2
+		return 1
+	fi
+	if ! sed -nE \
+		's/.*black_start:([0-9.]+)[[:space:]]+black_end:([0-9.]+)[[:space:]]+black_duration:([0-9.]+).*/\1,\2,\3/p' \
+		"$tmpdir/blackdetect.stderr" > "$black_log"; then
+		echo -e "${REB} = = > Fingerprint Black-Range Report Parse Failed.${NC}"
+		return 1
+	fi
 
 	# ------------------------------------------------------------
 	# CASCADING SCENE STRUCTURE
 	# ------------------------------------------------------------
-	if command -v scenedetect >/dev/null 2>&1; then
-		echo -e "${CYAN} = = > Fingerprint Pass 1:${NC} ${YELLOW}Natural Scene Vision...${NC}"
+	if ! command -v scenedetect >/dev/null 2>&1; then
+		echo -e "${REB} = = > Fingerprint Cannot Run: SceneDetect Is Missing.${NC}"
+		return 1
+	fi
 
-		if scenedetect \
-			-q \
-			-i "$template" \
-			-o "$tmpdir" \
-			detect-adaptive \
-			list-scenes \
-				--skip-cuts \
-				--filename "scenes.csv"
-		then
-			scene_status=0
-		else
-			scene_status=1
-		fi
+	echo -e "${CYAN} = = > Fingerprint Pass 1:${NC} ${YELLOW}Natural Scene Vision...${NC}"
+	if ! scenedetect \
+		-q \
+		-i "$template" \
+		-o "$tmpdir" \
+		detect-adaptive \
+		list-scenes \
+			--skip-cuts \
+			--filename "scenes.csv" \
+		|| [[ ! -s "$scene_csv" ]]; then
+		echo -e "${REB} = = > Fingerprint Pass 1 FAILED (SceneDetect Or Missing CSV).${NC}"
+		return 1
+	fi
 
-		echo -e "${CYAN} = = > Fingerprint Pass 2:${NC} ${YELLOW}Sensitive Scene Vision...${NC}"
+	echo -e "${CYAN} = = > Fingerprint Pass 2:${NC} ${YELLOW}Sensitive Scene Vision...${NC}"
+	if ! scenedetect \
+		-q \
+		-i "$template" \
+		-o "$tmpdir" \
+		detect-adaptive \
+			--threshold 2.0 \
+			--min-content-val 8.0 \
+		list-scenes \
+			--skip-cuts \
+			--filename "scenes_sensitive.csv" \
+		|| [[ ! -s "$sensitive_scene_csv" ]]; then
+		echo -e "${REB} = = > Fingerprint Pass 2 FAILED (SceneDetect Or Missing CSV).${NC}"
+		return 1
+	fi
 
-		scenedetect \
-			-q \
-			-i "$template" \
-			-o "$tmpdir" \
-			detect-adaptive \
-				--threshold 2.0 \
-				--min-content-val 8.0 \
-			list-scenes \
-				--skip-cuts \
-				--filename "scenes_sensitive.csv" \
-			>/dev/null 2>&1 || :
+	echo -e "${CYAN} = = > Fingerprint Pass 3:${NC} ${YELLOW}Dark Vision Gamma Expansion...${NC}"
+	if ! ffmpeg \
+		-hide_banner \
+		-loglevel error \
+		-nostdin \
+		-y \
+		-i "$template" \
+		-vf "eq=gamma=1.8" \
+		-an \
+		-c:v ffv1 \
+		"$dark_vision_file"; then
+		echo -e "${REB} = = > Fingerprint Pass 3 FAILED (Gamma Decode/Encode).${NC}"
+		return 1
+	fi
+	if [[ ! -s "$dark_vision_file" ]]; then
+		echo -e "${REB} = = > Fingerprint Pass 3 FAILED (Dark-Vision Clip Missing).${NC}"
+		return 1
+	fi
+	if ! scenedetect \
+		-q \
+		-i "$dark_vision_file" \
+		-o "$tmpdir" \
+		detect-adaptive \
+			--threshold 2.0 \
+			--min-content-val 8.0 \
+		list-scenes \
+			--skip-cuts \
+			--filename "scenes_dark.csv" \
+		|| [[ ! -s "$dark_scene_csv" ]]; then
+		echo -e "${REB} = = > Fingerprint Pass 3 FAILED (SceneDetect Or Missing CSV).${NC}"
+		return 1
+	fi
 
-		echo -e "${CYAN} = = > Fingerprint Pass 3:${NC} ${YELLOW}Dark Vision Gamma Expansion...${NC}"
-
-		if ffmpeg \
-			-hide_banner \
-			-loglevel error \
-			-nostdin \
-			-y \
-			-i "$template" \
-			-vf "eq=gamma=1.8" \
-			-an \
-			-c:v ffv1 \
-			"$dark_vision_file"
-		then
-			scenedetect \
-				-q \
-				-i "$dark_vision_file" \
-				-o "$tmpdir" \
-				detect-adaptive \
-					--threshold 2.0 \
-					--min-content-val 8.0 \
-				list-scenes \
-					--skip-cuts \
-					--filename "scenes_dark.csv" \
-				>/dev/null 2>&1 || :
-		fi
-
-		echo -e "${CYAN} = = > Fingerprint Pass 4:${NC} ${YELLOW}Content Change Vision...${NC}"
-
-		scenedetect \
-			-q \
-			-i "$template" \
-			-o "$tmpdir" \
-			detect-content \
-			list-scenes \
-				--skip-cuts \
-				--filename "scenes_content.csv" \
-			>/dev/null 2>&1 || :
-
-	else
-		scene_status=1
-		echo -e "${YE} = = > SceneDetect Not Available. Black Map Only.${NC}"
+	echo -e "${CYAN} = = > Fingerprint Pass 4:${NC} ${YELLOW}Content Change Vision...${NC}"
+	if ! scenedetect \
+		-q \
+		-i "$template" \
+		-o "$tmpdir" \
+		detect-content \
+		list-scenes \
+			--skip-cuts \
+			--filename "scenes_content.csv" \
+		|| [[ ! -s "$content_scene_csv" ]]; then
+		echo -e "${REB} = = > Fingerprint Pass 4 FAILED (SceneDetect Or Missing CSV).${NC}"
+		return 1
 	fi
 
 	# ------------------------------------------------------------
@@ -11181,11 +11425,19 @@ with open(output_path, "w") as handle:
 
         previous_hash = frame_hash
 PY
+	temporal_status=$?
+	if (( temporal_status != 0 )) || [[ ! -s "$temporal_signature" ]]; then
+		echo -e "${REB} = = > Fingerprint Pass 5 FAILED (Temporal Visual Signature).${NC}"
+		return 1
+	fi
 
 	# ------------------------------------------------------------
 	# AUDIO WAVEFORM SIGNATURE
 	# ------------------------------------------------------------
-	build_audio_waveform_fingerprint "$template"
+	if ! build_audio_waveform_fingerprint "$template"; then
+		echo -e "${REB} = = > Fingerprint Pass 6 FAILED (Audio Waveform Signature).${NC}"
+		return 1
+	fi
 
 	# ------------------------------------------------------------
 	# BUILD HUMAN REPORT + CASCADING STRUCTURAL SELF-GRADE
@@ -11199,7 +11451,7 @@ PY
 		"$content_scene_csv" \
 		"$temporal_signature" \
 		"$black_log" \
-		"$report" <<'PY'
+		"$report_temp" <<'PY'
 import csv
 import sys
 from pathlib import Path
@@ -11721,24 +11973,21 @@ PY
 
 	local py_status=$?
 
-	if (( py_status != 0 )) || [[ ! -s "$report" ]]; then
+	if (( py_status != 0 )) || [[ ! -s "$report_temp" ]]; then
 		echo -e "${REB} = = > Fingerprint Report Build Failed.${NC}"
-		pause
-		return 0
+		return 1
+	fi
+	if ! mv -f -- "$report_temp" "$report"; then
+		echo -e "${REB} = = > Fingerprint Report Could Not Be Saved.${NC}"
+		return 1
 	fi
 
 	echo
 	echo -e "${GR} = = > Structural Fingerprint Report Created:${NC}"
 	echo -e "${GREEN}       $(factory_display_path "$report")${NC}"
+	echo -e "${GR} = = > All Applicable Fingerprint Passes Completed Successfully.${NC}"
 	echo
-
-	if command -v less >/dev/null 2>&1; then
-		less -R "$report"
-	else
-		cat "$report"
-	fi
-
-	pause
+	return 0
 }
 
 # ================================================================
@@ -12329,6 +12578,7 @@ HAS_FINDMNT=0
 HAS_FFPLAY=0
 HAS_LESS=0
 HAS_ICONV=0
+HAS_FINGERPRINT_DEPS=0
 
     # ============================================================
     # #MARKER: GLOBAL DEP HELP WALL
@@ -12342,7 +12592,7 @@ show_global_dependency_help_wall() {
 	cat <<'EOF'
 
 	INSTALL COMMAND:
-	sudo apt update && sudo apt install ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less -y && pipx install "scenedetect[opencv]"
+	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less python3-opencv python3-pil python3-scipy python3-pywt && pipx install "scenedetect[opencv]"
 
 	-------------------------DEPENDENCY DESCRIPTIONS INSTALL THESE---------------------------
 	ffmpeg:       The Main Engine For Remuxing, Trimming, Joining, Rebuilding, And More.
@@ -12377,16 +12627,21 @@ show_global_dependency_help_wall() {
 	-----------------------------------------------------------------------------------------
 	mkvpropedit:  Is part of mkvtoolnix. [mkvtoolnix.download](https://mkvtoolnix.download/)
 	-----------------------------------------------------------------------------------------
+	Fingerprint:  Python modules imagehash, cv2, PIL, scipy, and pywt are REQUIRED.
+	-----------------------------------------------------------------------------------------
 
 	INSTALL COMMAND:
-	sudo apt update && sudo apt install ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less -y && pipx install "scenedetect[opencv]"
+	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less python3-opencv python3-pil python3-scipy python3-pywt && pipx install "scenedetect[opencv]"
 	-----------------------------------------------------------------------------------------
 	NOTES:
 	- ffprobe and ffplay normally come with the ffmpeg package.
 	- df is part of coreutils on Debian/Ubuntu/Mint systems.
 	- findmnt is usually provided by util-linux on Debian/Ubuntu/Mint systems.
 	- mkvpropedit comes from mkvtoolnix.
-	- scenedetect is OPTIONAL unless using automatic intro detection features.
+	- scenedetect is REQUIRED for all six intro fingerprint passes.
+	- ImageHash (ordinary python3 environment):
+	  python3 -m pip install --user --no-deps --break-system-packages "ImageHash==4.3.2"
+	- Verify with: python3 -c 'import imagehash, cv2, PIL, scipy, pywt'
 	- less is OPTIONAL; note screens can fall back to plain cat behavior.
 	- iconv is OPTIONAL; some detox/transliteration behavior may be reduced without it.
 	-----------------------------------------------------------------------------------------
@@ -12473,6 +12728,406 @@ check_required_dependencies_or_die() {
 		echo -e "${YELLOW} = = > Install The Missing Tools, Then Run thefactory.sh Again.${NC}"
 		exit 1
 	fi
+}
+
+# ============================================================
+# #MARKER: REQUIRED FINGERPRINT PYTHON DEPENDENCIES
+# ============================================================
+# Startup validates imports in the SAME ordinary python3 environment used by
+# the fingerprint engine. A package installed only inside pipx is not enough.
+# All five are checked separately so the failure names the missing modules.
+# scenedetect is also required: four of the six fingerprint passes use it.
+# ============================================================
+check_fingerprint_dependencies_or_die() {
+	local module
+	local -a missing=()
+
+	if ! have_cmd python3; then
+		missing+=("python3")
+	else
+		for module in imagehash cv2 PIL scipy pywt; do
+			if ! python3 -c "import importlib; importlib.import_module('$module')" >/dev/null 2>&1; then
+				missing+=("python3 module: $module")
+			fi
+		done
+	fi
+	if ! have_cmd scenedetect; then
+		missing+=("scenedetect")
+	fi
+
+	if (( ${#missing[@]} > 0 )); then
+		for module in "${missing[@]}"; do
+			echo -e "${REB} = = > Missing Required Fingerprint Dependency:${NC} ${YELLOW}$module${NC}"
+		done
+		echo -e "${REB} = = > Fingerprint Dependency Check FAILED. Factory Cannot Start.${NC}"
+		show_global_dependency_help_wall
+		exit 1
+	fi
+	HAS_FINGERPRINT_DEPS=1
+	return 0
+}
+
+# ========================================================
+# #MARKER: SMARTCUT ENGINE DETECTION
+# ========================================================
+# PURPOSE:
+# - Locate The SmartCut / Smart Media Cutter Engine Used By Factory.
+# - Prefer A Carried TOOLBOX smc.app When Available.
+# - Fall Back To Working-Folder smc.app Only If Needed.
+#
+# ENGINE ORDER:
+#   1) FACTORY_HOME/smc.app
+#      - Preferred portable Factory copy.
+#      - After TOOLBOX resolution, FACTORY_HOME should normally be TOOLBOX.
+#
+#   2) TOOLBOX/smc.app Beside factory.sh Or Working Folder
+#      - Allows factory.sh to be loose beside a TOOLBOX directory.
+#
+#   3) Working Folder smc.app
+#      - Emergency / local test override.
+#
+# V244: No pipx/PATH SmartCut fallback. pipx may still be used by Factory
+# for unrelated optional tools such as SceneDetect.
+#
+# NOTES:
+# - Local copies are named smc.app; registered AppImages keep their own names.
+# - The AppImage must remain executable:
+#       chmod +x smc.app
+#
+# OUTPUT:
+# - Sets SMC_BIN
+# - Sets HAS_SMC
+# - Returns 0 If A Usable Engine Is Found
+# - Returns 1 If Not Found
+# ========================================================
+# V241 LOCATION NOTE:
+# - Detection is defined ABOVE the startup dependency check, rather than after
+#   startup had already attempted to call it. The candidate preference order
+#   below is identical to the former resolver's documented order.
+# - Candidate enumeration is shared by dependency reports and Option 4.
+# - V244 restricts discovery to AppImages named smc.app/SMC.app; their
+#   names alone are NOT proof of executable identity (see bounded probes).
+# - An executable's location is discovery evidence, NOT proof of its identity.
+# - Probes never decide whether to use the engine for production. Existing
+#   resolver priority continues to make that decision.
+# ========================================================
+
+# ========================================================
+# #MARKER: SMARTCUT CANDIDATE ENUMERATION
+# ========================================================
+# Export all available AppImage candidates for experimental selection and
+# diagnostics. Canonical paths deduplicate locations; original paths are used
+# for invocation. V244 retains the AppImage priority but removes PATH SmartCut.
+# V245 adds the registered per-user symlink only AFTER all existing local
+# AppImage locations. This keeps portable copies / local overrides authoritative.
+SMC_REGISTRY_LINK="${HOME:+${HOME}/.local/share/the_factory/smc.app}"
+SMC_STARTUP_REGISTRATION_ASKED=0
+SMC_CANDIDATES=()
+smc_collect_candidates() {
+    local candidate real seen existing existing_real
+    local -a candidates=(
+        "${FACTORY_HOME}/smc.app"
+        "${FACTORY_HOME}/SMC.app"
+        "${SCRIPT_DIR}/TOOLBOX/smc.app"
+        "${SCRIPT_DIR}/TOOLBOX/SMC.app"
+        "${FACTORY_WORKDIR}/TOOLBOX/smc.app"
+        "${FACTORY_WORKDIR}/TOOLBOX/SMC.app"
+        "${FACTORY_WORKDIR}/smc.app"
+        "${FACTORY_WORKDIR}/SMC.app"
+        "./TOOLBOX/smc.app"
+        "./TOOLBOX/SMC.app"
+        "./smc.app"
+        "./SMC.app"
+    )
+    # Registered symlink is a fallback, not a new production priority.
+    [[ -n "${SMC_REGISTRY_LINK:-}" ]] && candidates+=("$SMC_REGISTRY_LINK")
+
+    SMC_CANDIDATES=()
+    for candidate in "${candidates[@]}"; do
+        [[ -f "$candidate" && -x "$candidate" ]] || continue
+        real="$(realpath -m -- "$candidate" 2>/dev/null || printf '%s' "$candidate")"
+        seen=0
+        for existing in "${SMC_CANDIDATES[@]}"; do
+            existing_real="$(realpath -m -- "$existing" 2>/dev/null || printf '%s' "$existing")"
+            if [[ "$real" == "$existing_real" ]]; then
+                seen=1
+                break
+            fi
+        done
+        (( seen == 1 )) || SMC_CANDIDATES+=("$candidate")
+    done
+}
+
+# ========================================================
+# #MARKER: SMARTCUT PRODUCTION ENGINE RESOLVER
+# ========================================================
+# Always resolve fresh in case the operator moved an AppImage. Probe metadata
+# is NEVER used to reorder engines or exclude a discovered executable.
+resolve_smc_bin() {
+    local quiet_mode=0
+    [[ "${1:-}" == "--quiet" ]] && quiet_mode=1
+    smc_collect_candidates
+    if (( ${#SMC_CANDIDATES[@]} > 0 )); then
+        SMC_BIN="${SMC_CANDIDATES[0]}"
+        HAS_SMC=1
+        echo -e "${GR} = = > Smart Media Cutter AppImage:${NC} ${YELLOW}$(trim_working_path_display "$SMC_BIN" 3)${NC}"
+        return 0
+    fi
+
+    SMC_BIN=""
+    HAS_SMC=0
+    # Startup and predicate callers must not trigger an invisible interactive
+    # help-wall prompt while they have deliberately redirected stdout.
+    if (( quiet_mode == 0 )); then
+        print_missing_optional_dep "smc.app AppImage" "Use local smc.app or register an installed AppImage at ~/.local/share/the_factory/smc.app; pipx SmartCut is retired."
+    fi
+    return 1
+}
+
+have_smartcut() {
+    resolve_smc_bin --quiet >/dev/null 2>&1
+}
+
+# ========================================================
+# #MARKER: SMARTCUT BOUNDED ENGINE INTERROGATION AND CACHE
+# ========================================================
+# PURPOSE:
+# - Probe --version and --help, once per executable path in this session.
+# - Never infer software identity or CLI functionality from a filename alone.
+# - A missing --version or timed-out GUI-style help is UNKNOWN, NOT BROKEN.
+# - Limit each attempted process with GNU timeout. If timeout is unavailable,
+#   skip execution entirely rather than risk freezing Factory's dependency
+#   reports. A shell built-in command substitution has no safe time limit.
+# - Keep small, sanitized report summaries. No user configuration is written.
+# - The experimental workbench records the same cached identities in its log.
+# - V244 interrogates AppImage candidates only; pipx SmartCut is retired.
+# ========================================================
+declare -A SMC_PROBE_DONE=()
+declare -A SMC_PROBE_ID=()
+declare -A SMC_PROBE_VERSION=()
+declare -A SMC_PROBE_HELP_FLAGS=()
+declare -A SMC_PROBE_NOTES=()
+declare -A SMC_PROBE_HELP_TEXT=()
+
+smc_probe_one_engine() {
+    local binary="$1"
+    local version_temp help_temp version_rc help_rc
+    local version_text help_text combined flags note identity
+    [[ -n "${SMC_PROBE_DONE[$binary]:-}" ]] && return 0
+
+    SMC_PROBE_DONE["$binary"]=1
+    SMC_PROBE_ID["$binary"]="Identity not self-reported"
+    SMC_PROBE_VERSION["$binary"]="Not reported"
+    SMC_PROBE_HELP_FLAGS["$binary"]="Not reported"
+    SMC_PROBE_HELP_TEXT["$binary"]=""
+    SMC_PROBE_NOTES["$binary"]=""
+
+    if ! have_cmd timeout; then
+        SMC_PROBE_NOTES["$binary"]="GNU timeout unavailable: interrogation skipped"
+        return 0
+    fi
+
+    version_temp="$(mktemp)" || return 0
+    help_temp="$(mktemp)" || { rm -f -- "$version_temp"; return 0; }
+
+    # --kill-after also handles tools which ignore an initial termination.
+    if timeout -k 1s 4s "$binary" --version </dev/null >"$version_temp" 2>&1; then
+        version_rc=0
+    else
+        version_rc=$?
+    fi
+    if timeout -k 1s 4s "$binary" --help </dev/null >"$help_temp" 2>&1; then
+        help_rc=0
+    else
+        help_rc=$?
+    fi
+
+    # Strip terminal control characters and bound the displayed/logged text.
+    version_text="$(LC_ALL=C tr -cd '\11\12\15\40-\176' <"$version_temp" | head -c 500 || true)"
+    help_text="$(LC_ALL=C tr -cd '\11\12\15\40-\176' <"$help_temp" | head -c 3500 || true)"
+    combined="${version_text}"$'\n'"${help_text}"
+
+    if (( version_rc == 0 )) && [[ -n "$version_text" ]]; then
+        SMC_PROBE_VERSION["$binary"]="$(printf '%s' "$version_text" | head -n 1 | cut -c1-160)"
+    fi
+
+    identity="Identity not self-reported"
+    if grep -Eiq 'smart[[:space:]-]+media[[:space:]-]+cutter' <<< "$combined"; then
+        identity="Smart Media Cutter (self-reported)"
+    elif grep -Eiq '(^|[^[:alpha:]])smartcut([^[:alpha:]]|$)' <<< "$combined"; then
+        identity="SmartCut CLI (self-reported; edition unconfirmed)"
+    fi
+    SMC_PROBE_ID["$binary"]="$identity"
+
+    flags="$(grep -Eo -- '--[[:alpha:]][[:alnum:]-]*' <<< "$help_text" | sort -u | paste -sd, - || true)"
+    [[ -n "$flags" ]] && SMC_PROBE_HELP_FLAGS["$binary"]="${flags:0:260}"
+    SMC_PROBE_HELP_TEXT["$binary"]="$(printf '%s\n' "$help_text" | head -n 18 || true)"
+
+    note="--version exit ${version_rc}; --help exit ${help_rc}"
+    if (( version_rc == 124 || version_rc == 137 || help_rc == 124 || help_rc == 137 )); then
+        note+="; a probe timed out (not a failure verdict)"
+    fi
+    SMC_PROBE_NOTES["$binary"]="$note"
+    rm -f -- "$version_temp" "$help_temp"
+}
+
+# ========================================================
+# #MARKER: REGISTERED SMART MEDIA CUTTER APPIMAGE LOCATOR
+# ========================================================
+# PURPOSE:
+# - One installed AppImage can serve portable Factory copies in many roots.
+# - Preserve local/TOOLBOX priority; use the registered symlink last.
+# - Ask only once per interactive startup when no usable candidate exists.
+# - Do NOT copy the AppImage, store license material, or require TOOLBOX.
+# - Reuse the V241 bounded --version / --help identity probe.
+#
+# SECURITY / FAILURE BEHAVIOR:
+# - Accept a regular, executable AppImage (ELF + AppImage type 1/2 magic).
+# - Require SMC's own version/help identification; filename is not identity.
+# - Never overwrite an ordinary file or directory at the registry location.
+# - Replace only a symlink, and only after explicit user approval.
+# - Noninteractive launches skip registration without delaying startup.
+# ========================================================
+smc_validate_registration_target() {
+    local candidate="$1" magic marker version flags
+    [[ -f "$candidate" && -x "$candidate" ]] || {
+        echo -e "${YE} = = > File Missing Or Not Executable:${NC} ${YELLOW}$candidate${NC}"
+        return 1
+    }
+
+    # AppImages are ELF binaries with an AI type marker at bytes 8-10.
+    # od is supplied by coreutils; no extra dependency or filetype guesswork.
+    magic="$(od -An -tx1 -N4 -- "$candidate" 2>/dev/null | tr -d ' \n')"
+    marker="$(od -An -tx1 -j8 -N3 -- "$candidate" 2>/dev/null | tr -d ' \n')"
+    if [[ "$magic" != "7f454c46" || ( "$marker" != "414901" && "$marker" != "414902" ) ]]; then
+        echo -e "${YE} = = > File Is Not Recognized As An AppImage.${NC}"
+        return 1
+    fi
+
+    smc_probe_one_engine "$candidate"
+    version="${SMC_PROBE_VERSION[$candidate]:-}"
+    flags="${SMC_PROBE_HELP_FLAGS[$candidate]:-}"
+    if [[ "${SMC_PROBE_ID[$candidate]:-}" != 'Smart Media Cutter (self-reported)' ]] &&
+       ! { [[ "$version" =~ ^smc[[:space:]][0-9] ]] &&
+            [[ ",$flags," == *,--cut,* && ",$flags," == *,--keep,* ]]; }; then
+        echo -e "${YE} = = > Could Not Confirm Smart Media Cutter Identity / CLI Capability.${NC}"
+        echo -e "${YE} = = > No Locator Will Be Saved For An Unverified Executable.${NC}"
+        return 1
+    fi
+    echo -e "${GR} = = > AppImage Identity Verified:${NC} ${YELLOW}${version}${NC}"
+    return 0
+}
+
+smc_register_appimage_symlink() {
+    local target="$1" registry="${SMC_REGISTRY_LINK:-}" registry_dir temp_link
+    [[ -n "$registry" ]] || return 1
+    registry_dir="$(dirname -- "$registry")"
+
+    if [[ -e "$registry" && ! -L "$registry" ]]; then
+        echo -e "${REB} = = > Cannot Replace Non-Symlink Registration Path:${NC} $registry"
+        return 1
+    fi
+    if ! mkdir -p -- "$registry_dir"; then
+        echo -e "${REB} = = > Cannot Create SMC Registration Directory.${NC}"
+        return 1
+    fi
+    temp_link="${registry_dir}/.smc_link_${BASHPID}"
+    if [[ -e "$temp_link" || -L "$temp_link" ]]; then
+        echo -e "${REB} = = > Temporary Registration Path Already Exists.${NC}"
+        return 1
+    fi
+    if ! ln -s -- "$target" "$temp_link"; then
+        return 1
+    fi
+    if ! mv -Tf -- "$temp_link" "$registry"; then
+        rm -f -- "$temp_link"
+        echo -e "${REB} = = > Could Not Install SMC Symlink.${NC}"
+        return 1
+    fi
+    echo -e "${GR} = = > Smart Media Cutter Registered:${NC} ${YELLOW}$registry${NC}"
+    return 0
+}
+
+smc_offer_startup_registration() {
+    local choice entered resolved
+    [[ "${SMC_STARTUP_REGISTRATION_ASKED:-0}" == 0 ]] || return 0
+    SMC_STARTUP_REGISTRATION_ASKED=1
+    # Do not consume piped input or block noninteractive Factory launches.
+    [[ -t 0 && -t 1 ]] || return 0
+    [[ -n "${SMC_REGISTRY_LINK:-}" ]] || return 0
+    if resolve_smc_bin --quiet >/dev/null 2>&1; then
+        return 0
+    fi
+
+    echo
+    echo -e "${YE} = = > Smart Media Cutter AppImage Not Located.${NC}"
+    if [[ -L "$SMC_REGISTRY_LINK" && ! -e "$SMC_REGISTRY_LINK" ]]; then
+        echo -e "${YE} = = > Previously Registered Symlink Is Broken: ${SMC_REGISTRY_LINK}${NC}"
+    fi
+    echo -e "${CYAN}     1) Locate And Register An Installed AppImage${NC}"
+    echo -e "${CYAN}     2) Continue Without Smart Media Cutter${NC}"
+    echo -e "${CYAN}     0.) Return / Skip${NC}"
+    echo
+
+    while true; do
+        prompt_menu_choice ' = = > Select [1-2 | 0.=skip]: ' choice
+        case "$choice" in
+            2|0.|0|q) return 0 ;;
+            1) ;;
+            *) echo -e "${YE} = = > Invalid Selection.${NC}"; continue ;;
+        esac
+        echo -e "${CYAN} = = > Paste Full AppImage Path (0.=cancel; spaces OK):${NC}"
+        prompt_read ' = = > AppImage Path: ' entered
+        [[ "$entered" == "0." || "$entered" == "q" || "$entered" == "Q" ]] && return 0
+        # Support terminal file-manager pasted paths, quoted paths, and ~/.
+        if [[ "$entered" == \"*\" || "$entered" == \'*\' ]]; then
+            entered="${entered:1:${#entered}-2}"
+        fi
+        if [[ "$entered" == '~/'* ]]; then
+            entered="${HOME}/${entered#\~/}"
+        fi
+        resolved="$(realpath -e -- "$entered" 2>/dev/null || true)"
+        if [[ -z "$resolved" ]] || ! smc_validate_registration_target "$resolved"; then
+            echo -e "${YE} = = > Invalid AppImage. Choose 1 To Try Another Path Or 0. To Skip.${NC}"
+            continue
+        fi
+        echo -e "${CYAN} = = > Register This File:${NC} ${YELLOW}$resolved${NC}"
+        echo -e "${CYAN} = = > Symlink Destination:${NC} ${YELLOW}$SMC_REGISTRY_LINK${NC}"
+        if ask_yes_no ' = = > Save This Locator? (y/n or 1/2): '; then
+            if smc_register_appimage_symlink "$resolved"; then
+                resolve_smc_bin --quiet >/dev/null 2>&1 || true
+                return 0
+            fi
+        else
+            echo -e "${YE} = = > Locator Not Saved.${NC}"
+            return 0
+        fi
+    done
+}
+
+smc_print_engine_report() {
+    local binary index=0 selected=""
+    smc_collect_candidates
+    if (( ${#SMC_CANDIDATES[@]} == 0 )); then
+        echo -e "${YE} = = > Smart Media Cutter AppImage: not found. Optional missions unavailable.${NC}"
+        echo -e "${CY} = = > Use a local smc.app or register an installed AppImage during startup.${NC}"
+        return 0
+    fi
+    selected="${SMC_CANDIDATES[0]}"
+    echo -e "${CY} = = > SMARTCUT ENGINE IDENTITY / CLI CAPABILITY REPORT${NC}"
+    for binary in "${SMC_CANDIDATES[@]}"; do
+        (( index+=1 ))
+        smc_probe_one_engine "$binary"
+        echo -e "${CY}    Engine ${index}: ${NC}${YELLOW}$binary${NC}"
+        [[ "$binary" == "$selected" ]] && echo -e "${GR}       Production Selection: FIRST IN EXISTING PRIORITY${NC}"
+        echo -e "${CY}       Identity :${NC} ${YELLOW}${SMC_PROBE_ID[$binary]}${NC}"
+        echo -e "${CY}       Version  :${NC} ${YELLOW}${SMC_PROBE_VERSION[$binary]}${NC}"
+        echo -e "${CY}       CLI Flags:${NC} ${YELLOW}${SMC_PROBE_HELP_FLAGS[$binary]}${NC}"
+        echo -e "${CY}       Probes   :${NC} ${YELLOW}${SMC_PROBE_NOTES[$binary]}${NC}"
+    done
+    # Preserve the existing credit's literal URL and color sequence. ANSI
+    # affects presentation; terminal hyperlink detection remains terminal-led.
+    echo -e "${GREEN} = = > Support Them Here: ${RE}https://${BW}smartmediacutter${CY}.com/${NC}"
 }
 
     # ============================================================
@@ -12586,7 +13241,7 @@ show_startup_diagnostics() {
 	local target_real active_real
 
 	detect_operating_mode
-	resolve_smc_bin >/dev/null 2>&1 || true
+	resolve_smc_bin --quiet >/dev/null 2>&1 || true
 	smc_display="${SMC_BIN:-NOT FOUND}"
 	template_repo="${INTRO_TEMPLATE_DIR:-${FACTORY_HOME}/intro_template}"
 	working_template="${FACTORY_WORKDIR}/intro_template"
@@ -12618,7 +13273,7 @@ show_startup_diagnostics() {
 		phash_status="NOT ACTIVE"
 	fi
 
-	clear
+	# clear    # TEMP: Preserve pre-startup errors in terminal scrollback
 	echo -e "${CYAN}============================================================${NC}"
 	echo -e "${CYAN}                  STARTUP DIAGNOSTICS                       ${NC}"
 	echo -e "${CYAN}============================================================${NC}"
@@ -12630,6 +13285,10 @@ show_startup_diagnostics() {
 	echo -e "${CYAN} = = > Shared Config  :${NC} ${YELLOW}$(trim_working_path_display "$FACTORY_CONFIG_FILE" 3)${NC}"
 	echo -e "${CYAN}       Config State  :${NC} ${GREEN}${config_state}${NC}"
 	echo -e "${CYAN} = = > SmartCut       :${NC} ${YELLOW}$(trim_working_path_display "$smc_display" 3)${NC}"
+	if (( ${HAS_FINGERPRINT_DEPS:-0} == 1 )); then
+		echo -e "${GR} = = > Fingerprint Dependencies: VERIFIED${NC} ${GREEN}(Python modules + SceneDetect)${NC}"
+	fi
+	smc_print_engine_report
 	echo
 	echo -e "${CYAN} = = > Template Repo  :${NC} ${YELLOW}$(trim_working_path_display "$template_repo" 3)${NC}"
 	echo -e "${CYAN}       Repo State    :${NC} ${GREEN}${template_state}${NC}"
@@ -12675,7 +13334,13 @@ run_startup_dependency_checks() {
 
 	ensure_intro_template_dir
 	check_required_dependencies_or_die
+	check_fingerprint_dependencies_or_die
 	detect_optional_tools
+	# #MARKER: SMC STARTUP REGISTRATION HOOK
+	# Only when local, TOOLBOX, and registered AppImages are all unavailable.
+	if ! resolve_smc_bin --quiet >/dev/null 2>&1; then
+		smc_offer_startup_registration
+	fi
 	show_startup_diagnostics
 	pause
 }
@@ -12764,6 +13429,21 @@ inspect_dependencies() {
 	check_opt less        "Long Notes Will Fallback To Plain Output"
 	check_opt iconv       "Some Title Transliteration Behavior Reduced"
 	check_opt tee         "Some logging / transcript capture helpers will be unavailable."
+	echo
+	echo -e "${YELLOW}--- REQUIRED FINGERPRINT DEPENDENCIES ---${NC}"
+	check_opt python3 "Fingerprint Python interpreter is required"
+	check_opt scenedetect "Fingerprint scene passes 1-4 are unavailable"
+	if have_cmd python3; then
+		for dep in imagehash cv2 PIL scipy pywt; do
+			if python3 -c "import importlib; importlib.import_module('$dep')" >/dev/null 2>&1; then
+				echo -e "${GREEN}[ OK ]${NC} python3: $dep"
+			else
+				echo -e "${REB}[MISS]${NC} python3: $dep"
+			fi
+		done
+	fi
+	echo
+	smc_print_engine_report
 
 	if command -v pipx >/dev/null && \
 	   [[ -x "$HOME/.local/bin/scenedetect" ]] && \
@@ -12877,16 +13557,17 @@ run_main_menu() {
 
     echo -e "${RED}============================================================================${NC}"
     echo -e "${BWHITE}                           THE_FACTORY${NC}"
+    echo -e "${CYAN}                         Version: ${YELLOW}${FACTORY_VERSION}${NC}"
     echo -e "${CYAN}----------THE UNIVERSAL VIDEO SANITIZER & TRIMMER & META TITLE FIXER${NC}"
     echo -e "${CYAN}----Systematically Prepare And Process Episodes To Remove Tips Tails And The Intro${NC}"
     echo -e "${YEB}-------------IntroFind-v2.1- ${NC}${BWHITE}https://github.com/secarider/The_Factory${NC}"
-    echo -e "${YEB}--------Video SmartCut-v1.7- ${NC}${BWHITE}https://github.com/skeskinen/smartcut${NC}"
+    echo -e "${YEB}--------Smart Media Cutter (AppImage)- ${NC}${BWHITE}https://smartmediacutter.com/${NC}"
     echo -e "${RED}============================================================================${NC}"
     cwd="$(pwd)"
     drive_display="$(get_drive_display "$cwd")"
     cwd_display="$(trim_working_path_display "$cwd" 3)"
     echo -e "${GREEN} = = > Working Drive/Folder:${NC} [${YELLOW}$drive_display${NC}] ${YELLOW}$cwd_display${NC}"
-	resolve_smc_bin >/dev/null 2>&1 || true
+	resolve_smc_bin --quiet >/dev/null 2>&1 || true
 	echo -e "${CYAN} = = > SmartCut:${NC} ${YELLOW}$(trim_working_path_display "${SMC_BIN:-not found}" 3)${NC}"
 	echo -e "${GREEN} = = > Support Them Here: ${RE}https://${BW}smartmediacutter${CY}.com/${NC}"
 	echo -e "${CYAN} = = > Template Link:${NC} ${YELLOW}intro_template -> $(trim_working_path_display "${INTRO_TEMPLATE_DIR:-${FACTORY_HOME}/intro_template}" 3)${NC}"
@@ -12918,7 +13599,7 @@ run_main_menu() {
     echo "     3) Subtitlez And Filename Repair"
     echo "     4) Create Intro / Outro Templates by SmartCut"
     echo "     5) Detect Intro / Outro by IntroFind-v2.1"
-    echo "     6) Run SMARTGAP by Video SmartCut-v1.7"
+    echo "     6) Run SMARTGAP by Smart Media Cutter"
     echo "     7) Run BARFIX Set Player Defaults,Title Bar Display"
     echo "     8) Cleanup / Finalize Folder"
     echo "     9) Utility / Advanced Tools"
@@ -12957,7 +13638,10 @@ run_main_menu() {
         ;;
 
       4)
-        create_template_smc
+        # V244: a failed build is not permission for set -e to exit Factory.
+        if ! create_template_smc; then
+          echo -e "${YE} = = > Template Build Ended Without Success; Returning To Main Menu.${NC}"
+        fi
         ;;
 
       5)
@@ -13016,7 +13700,9 @@ run_main_menu() {
         ;;
 
       6)
-        run_smartcut_menu
+        if ! run_smartcut_menu; then
+          echo -e "${YE} = = > Smart Media Cutter Unavailable; Returning To Main Menu.${NC}"
+        fi
         ;;
 
       7)
@@ -18450,36 +19136,16 @@ inspect_run_keyframe_probe() {
 	fi
 
 	echo -e "${CYAN} = = > KEYFRAME SUITABILITY CHECK${NC}"
+	echo -e "${CYAN} = = > FFmpeg Cut Friendliness Test (Not An SMC Cutting Test)${NC}"
 	echo -e "${CYAN} = = > Select File For Analysis:${NC}"
-	local probe_target pick
-
-	while true; do
-		echo
-		echo -e "${CYAN} = = > Select File:${NC} ${YELLOW}[number | q=cancel]${NC}${GREEN}"
-		echo
-
-		select probe_target in "${probe_files[@]}"; do
-			pick="${REPLY//[[:space:]]/}"
-        echo -e "${NC}"
-
-			# ========================================================
-			# TEN-KEY EXIT HOOK
-			# ========================================================
-			if is_exit_token "$pick"; then
-				echo -e "${YELLOW} = = > Keyframe Check Cancelled.${NC}"
-				pause
-				return 0
-			fi
-
-			if [[ -n "${probe_target:-}" ]]; then
-				echo -e "${GREEN} = = > Selected:${NC} ${BWHITE}$probe_target${NC}"
-				break 2
-			fi
-
-			echo -e "${RE} = = > Invalid Selection. Enter A Listed Number, or q to cancel.${NC}"
-			break
-		done
-	done
+	# Reuse the colored one-file picker while preserving probe file filters.
+	if ! pick_one_template_source probe_files "FFMPEG CUT FRIENDLINESS / SELECT SOURCE"; then
+		echo -e "${YE} = = > Keyframe Check Cancelled.${NC}"
+		pause
+		return 0
+	fi
+	local probe_target="${probe_files[0]}"
+	echo -e "${GREEN} = = > Selected:${NC} ${BWHITE}$probe_target${NC}"
 
 	echo
 	if run_with_progress "Probing keyframe cut-friendliness: $(basename "$probe_target")" \
@@ -18851,7 +19517,8 @@ prepare_run_batch_normalizer_wrapper() {
     echo -e "     ${CYAN} This Rebuilds Eligible Source Videos Into REKEY_*.mkv Outputs.${NC}"
     echo -e "     ${YEB} = = >${NC}${YELLOW}Be Mindful Of Free Space Before Starting.${NC}${YEB}< = = ${NC}"
     echo -e "     ${YEB} = = >${NC}${YELLOW}This Will Double Folder Space.${NC}${YEB}< = = ${NC}"
-    run_batch_normalizer
+    # Prepare Sources always requires the original cut-friendly REKEY policy.
+    run_batch_normalizer REKEY
 }
 
 prepare_run_barfix_wrapper() {
@@ -18919,10 +19586,10 @@ run_prepare_sources() {
         echo -e "${YELLOW}"
         echo "     1) Show Eligible Source Candidates"
         echo "     2) Create OEM Backup Copies"
-        echo "     3) Batch Normalize Sources To REKEY"
+        echo "     3) Batch Normalizer: REKEY / COMPAT / MKV"
         echo "     4) REKEY Preference / Normalize-First Controls"
         echo "     5) BARFIX Title + Playback Tools"
-        echo "     6) Combined Prep Pass"
+        echo "     6) Combined Prep Pass (REKEY Only)"
         echo
         echo "     10-key exit > 0. (or q) Enter to quit${NC}"
         echo
@@ -18944,7 +19611,9 @@ run_prepare_sources() {
                 prepare_make_OEM_backups
                 ;;
             3)
-                prepare_run_batch_normalizer_wrapper
+                # Interactive normalizer chooses REKEY or COMPAT;
+                # Combined Prep Pass still forces REKEY via its wrapper.
+                run_batch_normalizer
                 ;;
             4)
                 prepare_set_rekey_preference
@@ -20700,11 +21369,18 @@ run_batch_normalize_to_mkv_tool() {
 	echo
 
 	shopt -s nullglob nocaseglob
-	sources=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+	sources=(*.{lrv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
 	shopt -u nullglob nocaseglob
 
 	for f in "${sources[@]}"; do
 		[[ -f "$f" ]] || continue
+		# Keep this batch out of the helper's in-place MKV metadata branch.
+		[[ "${f,,}" == *.mkv ]] && continue
+		# The existing remux helper removes its output before writing.
+		if [[ -e "${f%.*}.mkv" ]]; then
+			echo -e "${YE} = = > Existing MKV Destination; Skipping:${NC} ${YELLOW}$f${NC}"
+			continue
+		fi
 
 		case "$f" in
 			REKEY_*|SMC_*|PILOT_SMC_*|BARFIX_*|SUBPACKED_*|SUBTOX_*|ARCHIVE_*|intro_template*|custom_cut*)
@@ -20750,6 +21426,11 @@ run_batch_normalize_to_mkv_tool() {
 		echo
 		echo -e "${CYAN}[$count / $total] TARGET:${NC} ${GREEN}$f${NC}"
 
+		if [[ -e "${f%.*}.mkv" ]]; then
+			echo -e "${YE} = = > MKV Destination Appeared; Skipping:${NC} ${YELLOW}$f${NC}"
+			((fail_count+=1)) || :
+			continue
+		fi
 		result="$(normalize_to_mkv "$f" || true)"
 
 		if [[ "${result,,}" == *.mkv && -f "$result" ]]; then
@@ -20805,16 +21486,24 @@ OUTRO_SCAN_BACK_SECONDS="${OUTRO_SCAN_BACK_SECONDS:-180}"
 # ================================================================
 # #MARKER: PICK ONE TEMPLATE SOURCE
 # ================================================================
+# V244 REUSE NOTE:
+# - This existing Factory colored ONE-file picker takes an eligible filename
+#   array by nameref, then narrows it to the selected element.
+# - Optional second argument changes only the heading; default template
+#   presentation is unchanged. Join and middle surgery reuse it while each
+#   caller retains control of which files are eligible.
+# - 0. / q cancellation is handled by Factory's is_exit_token().
 pick_one_template_source() {
 	local -n _targets_ref=$1
-	local choice total
+	local heading="${2:-PICK TEMPLATE SOURCE FILE}"
+	local choice total idx
 
 	total="${#_targets_ref[@]}"
 
 	clear
 	echo
 	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN} = = > PICK TEMPLATE SOURCE FILE${NC}"
+	echo -e "${CYAN} = = > ${heading}${NC}"
 	echo -e "${CYAN}============================================================${NC}"
 	echo
 
@@ -20847,7 +21536,8 @@ pick_one_template_source() {
 # - Avoid carrying SmartCut boundary-reference artifacts into the template.
 # - Apply only conservative cleanup: mild temporal/spatial denoise and a
 #   high-quality x264 encode. No AI detail invention and no forced upscale.
-# - Keep the SmartCut result as a hidden raw reference beside the template.
+# - Retain the accepted preliminary cut as a visible REFERENCE_ clip
+#   after fingerprinting; it is never the optimizer input.
 #
 # INPUT:
 #   $1 = original source file
@@ -20905,7 +21595,7 @@ optimize_intro_template_for_fingerprint() {
 		-ss "$start" \
 		-t "$duration" \
 		-map 0:v:0 \
-		-map "0:a?" \
+		-map "0:a:0?" \
 		-map_metadata 0 \
 		-vf "hqdn3d=1.2:1.2:4.0:4.0,format=yuv420p" \
 		-c:v libx264 \
@@ -20913,6 +21603,7 @@ optimize_intro_template_for_fingerprint() {
 		-crf 16 \
 		-c:a aac \
 		-b:a 192k \
+		-ac 2 \
 		-sn \
 		-avoid_negative_ts make_zero \
 		-max_interleave_delta 0 \
@@ -20959,199 +21650,444 @@ optimize_intro_template_for_fingerprint() {
 }
 
 # ================================================================
+# #MARKER: INTRO TEMPLATE PRE-OPTIMIZER TIMING REVIEW
+# ================================================================
+# PURPOSE:
+# - Inspect the first extracted intro cut BEFORE expensive optimization.
+# - Reject -> discard only this attempt and re-enter timing in place.
+# - 0. -> retain a visible UNAPPROVED clip, then return to prior menu.
+# - Accept -> keep the source-independent optimizer and exact fingerprint
+#   handoff. A raw SMC cut is NEVER substituted for optimized output.
+# - Use existing SxxExx and slug infrastructure to identify review media.
+#
+# SAFETY:
+# - No REVIEW_, REFERENCE_, or UNAPPROVED_ file matches IntroFind's
+#   intro*.mkv template discovery glob.
+# - Previously approved intro_template*.mkv files are never touched.
+# - The FFmpeg preview is a lightweight ORIGINAL-SOURCE fallback when SMC
+#   cannot cut HEVC; it is not the fingerprint optimizer.
+# ================================================================
+factory_intro_review_source_tag() {
+    local src="$1" base code title
+    base="$(basename -- "$src")"
+    base="${base%.*}"
+    code="$(factory_source_sxxexx "$src")"
+    if [[ "$code" != "SxxExx" && "$base" == *"$code"* ]]; then
+        title="${base#*"$code"}"
+        title="${title#[_-]}"
+    else
+        title="$base"
+    fi
+    title="$(factory_safe_slug "${title:-Episode}")"
+    title="${title:0:48}"
+    title="${title%_}"
+    printf '%s_%s\n' "$code" "${title:-Episode}"
+}
+
+factory_intro_review_retain() {
+    local pending="$1" src="$2" prefix="$3"
+    local stamp out tag
+    [[ -s "$pending" ]] || {
+        echo -e "${REB} = = > Review Clip Missing; Cannot Retain It.${NC}"
+        return 1
+    }
+    tag="$(factory_intro_review_source_tag "$src")"
+    stamp="$(date '+%Y%m%d_%H%M%S')"
+    out="$(next_template_output_path "intro_template/${prefix}_${tag}_${stamp}.mkv")"
+    if ! mv -- "$pending" "$out"; then
+        echo -e "${REB} = = > Could Not Preserve Review Clip:${NC} ${YELLOW}$pending${NC}"
+        return 1
+    fi
+    echo -e "${GR} = = > Review Clip Retained:${NC} ${GREEN}$(factory_display_path "$out")${NC}"
+    return 0
+}
+
+factory_intro_review_duration_ok() {
+    local file="$1" target="$2" actual diff
+    [[ -s "$file" ]] || return 1
+    actual="$(get_file_duration_seconds "$file" 2>/dev/null || true)"
+    [[ -n "$actual" ]] || return 1
+    diff="$(awk -v a="$actual" -v t="$target" 'BEGIN {d=a-t; if(d<0)d=-d; print d}')"
+    awk -v d="$diff" 'BEGIN {exit !(d <= 1.000)}'
+}
+
+factory_intro_review_ffmpeg_fallback() {
+    local src="$1" start="$2" end="$3" out="$4"
+    local dur tmp_out
+    dur="$(awk -v s="$start" -v e="$end" 'BEGIN {printf "%.3f",e-s}')"
+    tmp_out="${out%.mkv}.preview_tmp.mkv"
+    if [[ -e "$out" || -e "$tmp_out" ]]; then
+        echo -e "${REB} = = > Review Preview Output Already Exists. Nothing Was Overwritten.${NC}"
+        return 1
+    fi
+    echo -e "${CYAN} = = > Original-Source FFmpeg Review Preview (No Fingerprint Optimization)...${NC}"
+    # Accurate, simple preview: no hqdn3d, no slow/CRF16 optimizer, no
+    # structural fingerprinting. FFmpeg decodes from the input source.
+    if ! ffmpeg -hide_banner -loglevel warning -stats -nostdin -n \
+        -i "$src" -ss "$start" -t "$dur" \
+        -map 0:v:0 -map '0:a?' -map_metadata 0 \
+        -vf 'format=yuv420p' -c:v libx264 -preset veryfast -crf 21 \
+        -c:a aac -b:a 160k -sn -avoid_negative_ts make_zero \
+        "$tmp_out"; then
+        rm -f -- "$tmp_out"
+        return 1
+    fi
+    if ! factory_intro_review_duration_ok "$tmp_out" "$dur"; then
+        rm -f -- "$tmp_out"
+        echo -e "${REB} = = > Review Preview Duration Validation Failed.${NC}"
+        return 1
+    fi
+    if [[ -e "$out" ]]; then
+        echo -e "${REB} = = > Review Destination Appeared During Preview. Not Overwriting It.${NC}"
+        rm -f -- "$tmp_out"
+        return 1
+    fi
+    mv -- "$tmp_out" "$out"
+}
+
+factory_review_build_intro_template() {
+    local src="$1" start="$2" end="$3"
+    local keep_args out review tag duration review_choice entered_start entered_end
+    local intro_title smc_ok=0
+    tag="$(factory_intro_review_source_tag "$src")"
+
+    while true; do
+        # Validate before any potentially expensive cut or re-encode.
+        if ! awk -v s="$start" -v e="$end" 'BEGIN {exit !(s >= 0 && e > s && e-s >= 0.1)}'; then
+            echo -e "${YE} = = > Invalid Intro Interval. End Must Be Later Than Start.${NC}"
+        else
+            keep_args="$start,$end"
+            duration="$(awk -v s="$start" -v e="$end" 'BEGIN {printf "%.3f",e-s}')"
+            review="$(next_template_output_path "intro_template/REVIEW_${tag}.mkv")"
+            echo
+            echo -e "${CYAN}============================================================${NC}"
+            echo -e "${CYAN} = = > TEMPLATE BUILD PREVIEW${NC}"
+            echo -e "${CYAN}============================================================${NC}"
+            echo -e "${CYAN} = = > Source:${NC} ${GREEN}$src${NC}"
+            echo -e "${CYAN} = = > Keep:${NC} ${YELLOW}$keep_args${NC}"
+            echo -e "${CYAN} = = > Review Clip:${NC} ${GREEN}$(factory_display_path "$review")${NC}"
+            echo -e "${CYAN} = = > Optimizer:${NC} ${YELLOW}Runs ONLY after timing approval${NC}"
+            echo
+            if ! ask_yes_no " = = > Build Preliminary Review Clip? (y/n or 1/2): "; then
+                echo -e "${YELLOW} = = > Template Build Cancelled; No Review Clip Created.${NC}"
+                return 0
+            fi
+
+            smc_ok=0
+            if have_smartcut; then
+                echo -e "${CYAN} = = > Building Visible SmartCut Review Clip...${NC}"
+                if run_smartcut_colored "$src" "$review" "$keep_args" --keep \
+                        && factory_intro_review_duration_ok "$review" "$duration"; then
+                    smc_ok=1
+                else
+                    # SMC can leave a partial file on failure. Never review it.
+                    rm -f -- "$review"
+                    echo -e "${YE} = = > SmartCut Reference Unavailable; Trying FFmpeg Preview.${NC}"
+                fi
+            else
+                echo -e "${YE} = = > SmartCut Unavailable; Trying FFmpeg Preview.${NC}"
+            fi
+            if (( smc_ok == 0 )); then
+                if ! factory_intro_review_ffmpeg_fallback "$src" "$start" "$end" "$review"; then
+                    echo -e "${REB} = = > Could Not Produce A Valid Preliminary Review Clip.${NC}"
+                    echo -e "${YE} = = > No Fingerprint Optimizer Or Fingerprinting Was Started.${NC}"
+                    pause
+                    return 1
+                fi
+            fi
+            echo -e "${GR} = = > Review Clip Ready:${NC} ${GREEN}$(factory_display_path "$review")${NC}"
+
+            # #MARKER: INTRO TEMPLATE EXPLICIT REVIEW GATE
+            while true; do
+                echo
+                echo -e "${CYAN}============================================================${NC}"
+                echo -e "${CYAN}       INTRO TEMPLATE — TIMING REVIEW${NC}"
+                echo -e "${CYAN}============================================================${NC}"
+                echo -e "${CYAN} = = > Review:${NC} ${GREEN}$(factory_display_path "$review")${NC}"
+                echo -e "${GREEN}     1) Accept — Optimize and Generate Fingerprint${NC}"
+                echo -e "${YELLOW}     2) Reject — Discard and Re-enter Times${NC}"
+                echo -e "${CYAN}     0.) Return to Menu — Keep Review Clip${NC}"
+                echo
+                prompt_menu_choice ' = = > Selection [1/2 | 0.=return]: ' review_choice
+                case "$review_choice" in
+                    1)
+                        if [[ ! -s "$review" ]]; then
+                            echo -e "${REB} = = > Review Clip Is Missing Or Empty. Approval Refused.${NC}"
+                            return 1
+                        fi
+                        # Do not reserve a template name or touch an approved
+                        # file until AFTER user approval.
+                        out="$(next_template_output_path 'intro_template/intro_template.mkv')"
+                        if ! optimize_intro_template_for_fingerprint "$src" "$start" "$end" "$out"; then
+                            echo -e "${YE} = = > Optimization Failed. Review Clip Retained At:${NC} ${YELLOW}$(factory_display_path "$review")${NC}"
+                            pause
+                            return 1
+                        fi
+                        intro_title="$(factory_template_title_from_source intro "$src")"
+                        factory_set_mkv_title_if_possible "$out" "$intro_title"
+                        echo -e "${GR} = = > APPROVED TEMPLATE CREATED:${NC} ${GREEN}$(factory_display_path "$out")${NC}"
+                        if ! run_intro_template_fingerprint_report "$out"; then
+                            echo -e "${REB} = = > Fingerprint Report Failed; Approved Template Remains Available.${NC}"
+                            echo -e "${YE} = = > Review Clip Also Retained For Inspection.${NC}"
+                            pause
+                            return 1
+                        fi
+                        # Preserve previous diagnostic SMC reference intent,
+                        # now visible and source-labeled instead of hidden.
+                        if ! factory_intro_review_retain "$review" "$src" 'REFERENCE'; then
+                            echo -e "${YE} = = > Review Clip Remains At Its Original Path.${NC}"
+                        fi
+                        return 0
+                        ;;
+                    2)
+                        # Delete ONLY the clip created during this attempt.
+                        # No archive and no approved-template cleanup.
+                        if [[ -e "$review" ]] && ! rm -f -- "$review"; then
+                            echo -e "${REB} = = > Cannot Discard Review Clip. Timing Retry Stopped.${NC}"
+                            return 1
+                        fi
+                        echo -e "${YELLOW} = = > Review Discarded; Enter Revised Intro Times.${NC}"
+                        break
+                        ;;
+                    0.|q|Q)
+                        if ! factory_intro_review_retain "$review" "$src" 'UNAPPROVED'; then
+                            echo -e "${REB} = = > Could Not Rename Review Clip; It Remains In Place.${NC}"
+                            return 1
+                        fi
+                        echo -e "${CYAN} = = > Returning To Menu Without Optimizing Or Fingerprinting.${NC}"
+                        return 0
+                        ;;
+                    *)
+                        echo -e "${YE} = = > Choose 1, 2, Or 0.  Enter Alone Does Not Approve.${NC}"
+                        ;;
+                esac
+            done
+        fi
+        # Re-enter times after rejection or invalid original interval.
+        prompt_read ' = = > Enter Intro Start Time (0.=return): ' entered_start
+        if is_exit_token "$entered_start"; then return 0; fi
+        prompt_read ' = = > Enter Intro End Time (0.=return): ' entered_end
+        if is_exit_token "$entered_end"; then return 0; fi
+        start="$(to_seconds "$entered_start")"
+        end="$(to_seconds "$entered_end")"
+    done
+}
+
+# ================================================================
+# #MARKER: IMPORT EXISTING INTRO CLIP
+# ================================================================
+# A self-contained clip is optimized over [0, actual duration].
+# The source is never moved, renamed, or modified.
+factory_import_existing_intro_clip() {
+    local src duration out title choice f
+    local -a targets=()
+
+    # Use the established Factory numbered picker in the working directory.
+    # Include SMC_ files: an existing SmartCut clip is a legitimate import.
+    shopt -s nullglob nocaseglob
+    targets=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    shopt -u nullglob nocaseglob
+    if (( ${#targets[@]} == 0 )); then
+        echo -e "${REB} = = > No Eligible Video Clips Found In This Working Directory.${NC}"
+        pause
+        return 1
+    fi
+    if ! pick_one_template_source targets "IMPORT EXISTING INTRO CLIP / SELECT SOURCE"; then
+        # Picker uses nonzero for both cancellation and invalid selection.
+        # Keep existing picker semantics; do not treat user cancellation as a failure.
+        return 0
+    fi
+    src="${targets[0]}"
+    if [[ ! -f "$src" || ! -r "$src" || ! -s "$src" ]]; then
+        echo -e "${REB} = = > Selected Clip Missing, Empty, Or Unreadable:${NC} ${YELLOW}$src${NC}"
+        pause
+        return 1
+    fi
+    duration="$(get_file_duration_seconds "$src" 2>/dev/null || true)"
+    if ! [[ "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]] ||
+       ! awk -v d="$duration" 'BEGIN {exit !(d >= 0.1)}'; then
+        echo -e "${REB} = = > Cannot Establish A Valid Clip Duration:${NC} ${YELLOW}$src${NC}"
+        pause
+        return 1
+    fi
+    echo
+    echo -e "${CYAN}============================================================${NC}"
+    echo -e "${CYAN} = = > IMPORT EXISTING INTRO CLIP / APPROVAL${NC}"
+    echo -e "${CYAN}============================================================${NC}"
+    echo -e "${CYAN} = = > Source:${NC} ${GREEN}$src${NC}"
+    echo -e "${CYAN} = = > Full Clip Duration:${NC} ${YELLOW}${duration}s${NC}"
+    echo -e "${CYAN} = = > Original:${NC} ${GREEN}Preserved in place${NC}"
+    echo -e "${CYAN} = = > Optimizer:${NC} ${YELLOW}0 to actual duration${NC}"
+    echo -e "${CYAN}     1) Approve and optimize + fingerprint${NC}"
+    echo -e "${CYAN}     0.) Return without changes${NC}"
+    prompt_menu_choice ' = = > Selection [1 | 0.=return]: ' choice
+    case "$choice" in
+        1) ;;
+        0.|q|Q) return 0 ;;
+        *) echo -e "${YE} = = > Import Canceled.${NC}"; return 0 ;;
+    esac
+    if ! mkdir -p intro_template; then
+        echo -e "${REB} = = > Cannot Create Intro Template Directory.${NC}"
+        pause
+        return 1
+    fi
+    out="$(next_template_output_path 'intro_template/intro_template.mkv')"
+    if [[ -e "$out" || -L "$out" ]]; then
+        echo -e "${REB} = = > Destination Already Exists:${NC} ${YELLOW}$out${NC}"
+        pause
+        return 1
+    fi
+    echo -e "${CYAN} = = > Destination:${NC} ${GREEN}$out${NC}"
+    if ! optimize_intro_template_for_fingerprint "$src" 0 "$duration" "$out"; then
+        echo -e "${REB} = = > Imported Clip Optimization Failed.${NC}"
+        echo -e "${CYAN} = = > Source Unchanged:${NC} ${GREEN}$src${NC}"
+        echo -e "${CYAN} = = > Intended Destination:${NC} ${YELLOW}$out${NC}"
+        pause
+        return 1
+    fi
+    title="$(factory_template_title_from_source intro "$src")"
+    factory_set_mkv_title_if_possible "$out" "$title"
+    if ! run_intro_template_fingerprint_report "$out"; then
+        echo -e "${REB} = = > Imported Template Fingerprint Failed.${NC}"
+        echo -e "${CYAN} = = > Optimized Clip Retained:${NC} ${YELLOW}$out${NC}"
+        echo -e "${CYAN} = = > Original Unchanged:${NC} ${GREEN}$src${NC}"
+        pause
+        return 1
+    fi
+    echo -e "${GR} = = > IMPORTED INTRO TEMPLATE READY:${NC} ${GREEN}$out${NC}"
+    pause
+    return 0
+}
+
+# ================================================================
 # #MARKER: SMC TEMPLATE BUILDER
 # ================================================================
 create_template_smc() {
+    local -a targets=()
+    local -a filtered=()
+    local f src start end keep_args out choice outro_len
+    local template_title
 
-	have_smartcut || {
-		echo -e "${REB} = = > No SmartCut engine found.${NC}"
-		echo -e "${CYAN} = = > Install:${NC} ${YELLOW}pipx install smartcut${NC}"
-		pause
-		return 1
-	}
-
-	local -a targets=()
-	local src start end keep_args out choice outro_len
-	local template_kind template_title smc_out raw_name
-
-	# ------------------------------------------------------------
-	# Collect eligible files
-	# ------------------------------------------------------------
-	shopt -s nullglob nocaseglob
-	targets=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
-	shopt -u nocaseglob
-
-	local f
-	local -a filtered=()
-	for f in "${targets[@]}"; do
-		[[ "$f" =~ ^SMC_ ]] && continue
-		filtered+=("$f")
-	done
-
-	targets=("${filtered[@]}")
-
-	if (( ${#targets[@]} == 0 )); then
-		echo -e "${REB} = = > No eligible source files found.${NC}"
-		pause
-		return 1
-	fi
-
-	# ------------------------------------------------------------
-	# Pick source file
-	# ------------------------------------------------------------
-	if ! pick_one_template_source targets; then
-		echo -e "${YELLOW} = = > Template Build Cancelled.${NC}"
-		return 0
-	fi
-
-	src="${targets[0]}"
-
-	# ------------------------------------------------------------
-	# Template type menu
-	# ------------------------------------------------------------
-	clear
-	echo -e "${CYAN}     =============================================================${NC}"
-	echo -e "${YELLOW}     ========> Open File Selected From Which To Extract <=======${NC}"
-	echo -e "${GREEN}     ===========> intro_template.mkv <==========================${NC}"
-	echo -e "${YELLOW}     ====> Get Exact Times From That File For Accuracy <========${NC}"
-	echo -e "${GREEN}     =============> Watch It With Your Eyes To Get The <========${NC}"
-	echo -e "${YELLOW}     =================> Start And End Times To The Second <=====${NC}"
-	echo -e "${GREEN}     ==> Verify Start And End Timings for intro_template.mkv <==${NC}"
-	echo
-	echo -e "${YELLOW}     ======>   Verify  Start  Timings  for  ${NC}${GREEN}outro.mkv${NC}${YELLOW} <=========${NC}"
-	echo -e "${YELLOW}     ======>  ${NC}${GREEN}outro.mkv${NC}${YELLOW}<======= Input Seconds To Keep <=========${NC}"
-	echo -e "${YELLOW}     ==> Leave Blank=Outro Cuts Will Go To End of File <========${NC}"
-	echo -e "${CYAN}     ===========================================================${NC}"
-	echo -e "${GREEN}       = = > CHOOSE TEMPLATE TYPE${NC}"
-	echo -e "${CYAN}     =============================================================${NC}"
-	echo
-	echo -e "${CYAN}     1) Intro Template + Fingerprint Optimizer${NC}"
-	echo -e "${CYAN}     2) Outro Template (Start + End)${NC}"
-	echo
-	echo -e "${CYAN}     0.) Return${NC}"
-	echo
-
-	prompt_menu_choice " = = > Select Template Type [1-2 | 0.=return]: " choice
-
-	case "$choice" in
-		1)
-			prompt_read " = = > Enter Intro Start Time: " start
-			prompt_read " = = > Enter Intro End Time: " end
-
-			start="$(to_seconds "$start")"
-			end="$(to_seconds "$end")"
-
-			keep_args="$start,$end"
-			out="$(next_template_output_path "intro_template/intro_template.mkv")"
-			template_kind="intro"
-			;;
-		2)
-			prompt_read " = = > Enter Outro Start Time: " start
-			start="$(to_seconds "$start")"
-
-			echo
-			echo -e "${CYAN} = = > Outro End Mode:${NC}"
-			echo -e "${CYAN}     - Enter seconds to keep after start.${NC}"
-			echo -e "${CYAN}     - Blank = keep from start to END of file.${NC}"
-			echo
-
-			prompt_read " = = > Outro Length Seconds (blank=end): " outro_len
-
-			if [[ -n "$outro_len" ]]; then
-				outro_len="$(to_seconds "$outro_len")"
-				end="$(awk -v s="$start" -v l="$outro_len" 'BEGIN{printf "%.3f", s+l}')"
-			else
-				end="end"
-			fi
-
-			keep_args="$start,$end"
-			out="$(next_template_output_path "intro_template/outro.mkv")"
-			template_kind="outro"
-			;;
-		0.)
-			return 0
-			;;
-		*)
-			echo -e "${REB} = = > Invalid Selection.${NC}"
-			pause
-			return 1
-			;;
-	esac
-
-	mkdir -p intro_template
-
-	# Intro keeps SMC's exact cut as a hidden diagnostic/reference file while
-	# the visible template is rebuilt from the original source by FFmpeg.
-	if [[ "$template_kind" == "intro" ]]; then
-		raw_name=".$(basename "${out%.*}").smc_raw.mkv"
-		smc_out="$(dirname "$out")/$raw_name"
-	else
-		smc_out="$out"
-	fi
-
-	echo
-	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN} = = > TEMPLATE BUILD PREVIEW${NC}"
-	echo -e "${CYAN}============================================================${NC}"
-	echo
-	echo -e "${CYAN} = = > Source:${NC} ${GREEN}$src${NC}"
-	echo -e "${CYAN} = = > Keep:${NC} ${YELLOW}$keep_args${NC}"
-	echo -e "${CYAN} = = > Output:${NC} ${GREEN}$out${NC}"
-	if [[ "$template_kind" == "intro" ]]; then
-		echo -e "${CYAN} = = > SMC Raw Reference:${NC} ${YELLOW}$(factory_display_path "$smc_out")${NC}"
-		echo -e "${CYAN} = = > Optimizer:${NC} ${YELLOW}Original-source accurate decode + mild cleanup${NC}"
-	fi
-	echo
-
-	if ! ask_yes_no " = = > Proceed? (y/n or 1/2): "; then
-		echo -e "${YELLOW} = = > Template Build Cancelled.${NC}"
-		return 0
-	fi
-
-	rm -f -- "$smc_out"
-
-	echo
-	echo -e "${CYAN} = = > Building SmartCut Template Reference...${NC}"
-	echo
-
-	if ! "$SMC_BIN" "$src" "$smc_out" --keep "$keep_args"; then
-		rm -f -- "$smc_out"
-		echo
-		echo -e "${REB} = = > TEMPLATE BUILD FAILED.${NC}"
-		echo
-		pause
-		return 1
-	fi
-
-	if [[ ! -s "$smc_out" ]]; then
-		echo -e "${REB} = = > SmartCut Produced No Usable Template Reference.${NC}"
-		pause
-		return 1
-	fi
-
-	if [[ "$template_kind" == "intro" ]]; then
-		if ! optimize_intro_template_for_fingerprint "$src" "$start" "$end" "$out"; then
-			echo
-			echo -e "${YE} = = > Optimizer Failed; Preserving The SMC Raw Reference.${NC}"
-			echo -e "${YE} = = > No Visible intro_template Was Installed.${NC}"
-			pause
-			return 1
-		fi
-	fi
-
-	template_title="$(factory_template_title_from_source "$template_kind" "$src")"
-	factory_set_mkv_title_if_possible "$out" "$template_title"
-
-	echo
-	echo -e "${GR} = = > TEMPLATE CREATED:${NC} ${GREEN}$(factory_display_path "$out")${NC}"
-	if [[ "$template_kind" == "intro" ]]; then
-		echo -e "${CYAN} = = > Hidden SMC Reference:${NC} ${YELLOW}$(factory_display_path "$smc_out")${NC}"
-		echo -e "${CYAN} = = > Next Step:${NC} ${YELLOW}Intro Template Structural Fingerprint Maker Will Run Now${NC}"
-	fi
-
-	echo
-	pause
-	run_intro_template_fingerprint_report
+    # clear    # TEMP: Preserve Stage 3/4 fingerprint diagnostic scrollback
+    echo -e "${CYAN}     =============================================================${NC}"
+    echo -e "${YELLOW}     ========> Open File Selected From Which To Extract <=======${NC}"
+    echo -e "${GREEN}     ===========> intro_template.mkv <==========================${NC}"
+    echo -e "${YELLOW}     ====> Get Exact Times From That File For Accuracy <========${NC}"
+    echo -e "${GREEN}     =============> Watch It With Your Eyes To Get The <========${NC}"
+    echo -e "${YELLOW}     =================> Start And End Times To The Second <=====${NC}"
+    echo -e "${GREEN}     ==> Verify Start And End Timings for intro_template.mkv <==${NC}"
+    echo
+    echo -e "${YELLOW}     ======>   Verify  Start  Timings  for  ${NC}${GREEN}outro.mkv${NC}${YELLOW} <=========${NC}"
+    echo -e "${YELLOW}     ======>  ${NC}${GREEN}outro.mkv${NC}${YELLOW}<======= Input Seconds To Keep <=========${NC}"
+    echo -e "${YELLOW}     ==> Leave Blank=Outro Cuts Will Go To End of File <========${NC}"
+    echo -e "${CYAN}     ===========================================================${NC}"
+    echo -e "${GREEN}       = = > CHOOSE TEMPLATE TYPE${NC}"
+    echo -e "${CYAN}     =============================================================${NC}"
+    echo
+    echo -e "${CYAN}     1) Intro Template + Fingerprint Optimizer${NC}"
+    echo -e "${CYAN}     2) Outro Template (Start + End)${NC}"
+    echo -e "${CYAN}     3) Import Existing Intro Clip — Optimize + Fingerprint${NC}"
+    echo -e "${CYAN}     0.) Return${NC}"
+    echo
+    prompt_menu_choice ' = = > Select Template Type [1-3 | 0.=return]: ' choice
+    case "$choice" in
+        1|2)
+            shopt -s nullglob nocaseglob
+            targets=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+            shopt -u nocaseglob
+            for f in "${targets[@]}"; do
+                [[ "$f" =~ ^SMC_ ]] && continue
+                filtered+=("$f")
+            done
+            targets=("${filtered[@]}")
+            if (( ${#targets[@]} == 0 )); then
+                echo -e "${REB} = = > No Eligible Source Files Found.${NC}"
+                pause
+                return 1
+            fi
+            if ! pick_one_template_source targets; then
+                echo -e "${YELLOW} = = > Template Build Cancelled.${NC}"
+                return 0
+            fi
+            src="${targets[0]}"
+            ;;
+        3) factory_import_existing_intro_clip; return $? ;;
+        0.|q|Q) return 0 ;;
+        *) echo -e "${YE} = = > Invalid Template Type.${NC}"; return 0 ;;
+    esac
+    case "$choice" in
+        1)
+            prompt_read ' = = > Enter Intro Start Time: ' start
+            if is_exit_token "$start"; then return 0; fi
+            prompt_read ' = = > Enter Intro End Time: ' end
+            if is_exit_token "$end"; then return 0; fi
+            start="$(to_seconds "$start")"
+            end="$(to_seconds "$end")"
+            mkdir -p intro_template || return 1
+            factory_review_build_intro_template "$src" "$start" "$end"
+            return $?
+            ;;
+        2)
+            # Outro has no original-source optimizer/fingerprint path.
+            # Preserve the original SMC-only behavior and menu semantics.
+            if ! have_smartcut; then
+                echo -e "${REB} = = > No SmartCut Engine Found For Outro Creation.${NC}"
+                pause
+                return 1
+            fi
+            prompt_read ' = = > Enter Outro Start Time: ' start
+            if is_exit_token "$start"; then return 0; fi
+            start="$(to_seconds "$start")"
+            echo
+            echo -e "${CYAN} = = > Outro End Mode:${NC}"
+            echo -e "${CYAN}     - Enter seconds to keep after start.${NC}"
+            echo -e "${CYAN}     - Blank = keep from start to END of file.${NC}"
+            echo
+            prompt_read ' = = > Outro Length Seconds (blank=end): ' outro_len
+            if is_exit_token "$outro_len"; then return 0; fi
+            if [[ -n "$outro_len" ]]; then
+                outro_len="$(to_seconds "$outro_len")"
+                end="$(awk -v s="$start" -v l="$outro_len" 'BEGIN {printf "%.3f",s+l}')"
+            else
+                end='end'
+            fi
+            keep_args="$start,$end"
+            out="$(next_template_output_path 'intro_template/outro.mkv')"
+            mkdir -p intro_template || return 1
+            echo
+            echo -e "${CYAN}============================================================${NC}"
+            echo -e "${CYAN} = = > TEMPLATE BUILD PREVIEW${NC}"
+            echo -e "${CYAN}============================================================${NC}"
+            echo -e "${CYAN} = = > Source:${NC} ${GREEN}$src${NC}"
+            echo -e "${CYAN} = = > Keep:${NC} ${YELLOW}$keep_args${NC}"
+            echo -e "${CYAN} = = > Output:${NC} ${GREEN}$out${NC}"
+            echo
+            if ! ask_yes_no ' = = > Proceed? (y/n or 1/2): '; then
+                echo -e "${YELLOW} = = > Template Build Cancelled.${NC}"
+                return 0
+            fi
+            echo -e "${CYAN} = = > Building SmartCut Outro Template...${NC}"
+            if ! run_smartcut_colored "$src" "$out" "$keep_args" --keep; then
+                rm -f -- "$out"
+                echo -e "${REB} = = > Outro Template Build Failed.${NC}"
+                pause
+                return 1
+            fi
+            template_title="$(factory_template_title_from_source outro "$src")"
+            factory_set_mkv_title_if_possible "$out" "$template_title"
+            echo -e "${GR} = = > TEMPLATE CREATED:${NC} ${GREEN}$(factory_display_path "$out")${NC}"
+            pause
+            return 0
+            ;;
+        0.|q|Q)
+            return 0
+            ;;
+        *)
+            echo -e "${REB} = = > Invalid Selection.${NC}"
+            pause
+            return 1
+            ;;
+    esac
 }
 
 # ================================================================
@@ -21227,13 +22163,67 @@ run_phash_engine_colored() {
 	done
 }
 
+# ================================================================
+# #MARKER: SUBTITLE RETENTION VERIFIER / SMARTCUT OUTPUT GUARD
+# ================================================================
+# PURPOSE:
+# - Preserve Factory's source-first rule when SMC finishes a cut.
+# - Do not equate a zero exit status with complete stream preservation.
+# - Refuse success when the result contains fewer embedded subtitle tracks
+#   than the input. This also protects the OEM archive handoff.
+#
+# NOTE:
+# - Counts embedded subtitle streams, not external .srt sidecar files.
+# - Stream count does NOT prove timing or cue accuracy; a playable test is
+#   still required for final confirmation.
+# - This check does not silently try to repair missing subtitle tracks.
+# ================================================================
+factory_verify_subtitle_retention() {
+    local src="$1" out="$2"
+    local source_count output_count
+
+    if ! source_count="$(ffprobe -v error -select_streams s \
+        -show_entries stream=index -of csv=p=0 "$src" 2>/dev/null | \
+        awk 'NF {n++} END {print n+0}')"; then
+        echo -e "${REB} = = > Subtitle Check: Could Not Inspect Source.${NC} ${YELLOW}$src${NC}"
+        return 1
+    fi
+
+    if ! output_count="$(ffprobe -v error -select_streams s \
+        -show_entries stream=index -of csv=p=0 "$out" 2>/dev/null | \
+        awk 'NF {n++} END {print n+0}')"; then
+        echo -e "${REB} = = > Subtitle Check: Could Not Inspect Output.${NC} ${YELLOW}$out${NC}"
+        return 1
+    fi
+
+    if (( output_count < source_count )); then
+        echo -e "${REB} = = > SUBTITLE RETENTION FAILED: ${source_count} source track(s), ${output_count} output track(s).${NC}"
+        echo -e "${YE} = = > Cut NOT approved. Original source retained; output will be discarded.${NC}"
+        return 1
+    fi
+
+    if (( source_count > 0 )); then
+        echo -e "${GR} = = > Subtitle Tracks Retained:${NC} ${GREEN}${output_count}/${source_count}${NC}"
+    fi
+    return 0
+}
+
 run_smartcut_colored() {
 	local file="$1"
 	local out="$2"
 	local cut_args="$3"
+	local operation="${4:---cut}"
 	local rc=0
 
-	"$SMC_BIN" "$file" "$out" --cut "$cut_args" 2>&1 | while IFS= read -r line; do
+	# V244: Use the existing colored output and verification for both
+	# --cut (normal surgeries) and --keep (template reference builds).
+	# Never convert a --keep template into a --cut by accident.
+	case "$operation" in
+		--cut|--keep) ;;
+		*) echo -e "${REB} = = > Unsupported SmartCut Operation: ${operation}${NC}"; return 2 ;;
+	esac
+
+	"$SMC_BIN" "$file" "$out" "$operation" "$cut_args" 2>&1 | while IFS= read -r line; do
 		case "$line" in
 			*"completed successfully"*|*"Output saved"*)
 				echo -e "${GR}${line}${NC}"
@@ -21251,7 +22241,13 @@ run_smartcut_colored() {
 	done
 
 	rc="${PIPESTATUS[0]}"
-	return "$rc"
+    (( rc == 0 )) || return "$rc"
+    if [[ ! -s "$out" ]]; then
+        echo -e "${REB} = = > SmartCut Produced No Usable Output.${NC}"
+        return 1
+    fi
+    factory_verify_subtitle_retention "$file" "$out" || return 1
+    return 0
 }
 
 #=========================
@@ -21679,81 +22675,12 @@ rm -f x265_2pass.log
 }
 
 # ========================================================
-# #MARKER: SMARTCUT ENGINE DETECTION
+# #MARKER: SMARTCUT ENGINE DETECTION / EARLY STARTUP LOCATION
 # ========================================================
-# PURPOSE:
-# - Locate The SmartCut / Smart Media Cutter Engine Used By Factory.
-# - Prefer A Carried TOOLBOX smc.app When Available.
-# - Fall Back To Working-Folder smc.app Or pipx / PATH smartcut Only If Needed.
-#
-# ENGINE ORDER:
-#   1) FACTORY_HOME/smc.app
-#      - Preferred portable Factory copy.
-#      - After TOOLBOX resolution, FACTORY_HOME should normally be TOOLBOX.
-#
-#   2) TOOLBOX/smc.app Beside factory.sh Or Working Folder
-#      - Allows factory.sh to be loose beside a TOOLBOX directory.
-#
-#   3) Working Folder smc.app
-#      - Emergency / local test override.
-#
-#   4) smartcut
-#      - Legacy pipx / PATH fallback.
-#
-# NOTES:
-# - Smart Media Cutter AppImage should be renamed to smc.app.
-# - The AppImage must remain executable:
-#       chmod +x smc.app
-#
-# OUTPUT:
-# - Sets SMC_BIN
-# - Sets HAS_SMC
-# - Returns 0 If A Usable Engine Is Found
-# - Returns 1 If Not Found
-# ========================================================
-resolve_smc_bin() {
-	local candidate=""
-
-	local -a smc_candidates=(
-		"${FACTORY_HOME}/smc.app"
-		"${FACTORY_HOME}/SMC.app"
-		"${SCRIPT_DIR}/TOOLBOX/smc.app"
-		"${SCRIPT_DIR}/TOOLBOX/SMC.app"
-		"${FACTORY_WORKDIR}/TOOLBOX/smc.app"
-		"${FACTORY_WORKDIR}/TOOLBOX/SMC.app"
-		"${FACTORY_WORKDIR}/smc.app"
-		"${FACTORY_WORKDIR}/SMC.app"
-		"./TOOLBOX/smc.app"
-		"./TOOLBOX/SMC.app"
-		"./smc.app"
-		"./SMC.app"
-	)
-
-	for candidate in "${smc_candidates[@]}"; do
-		if [[ -x "$candidate" ]]; then
-			SMC_BIN="$candidate"
-			HAS_SMC=1
-			echo -e "${GR} = = > SmartCut Engine:${NC} ${YELLOW}$(trim_working_path_display "$SMC_BIN" 3)${NC}"
-			return 0
-		fi
-	done
-
-	if have_cmd smartcut; then
-		SMC_BIN="$(command -v smartcut)"
-		HAS_SMC=1
-		echo -e "${YE} = = > SmartCut Engine Fallback:${NC} ${YELLOW}$SMC_BIN${NC}"
-		return 0
-	fi
-
-	SMC_BIN=""
-	HAS_SMC=0
-	print_missing_optional_dep "smc.app / smartcut" "SmartCut / Smart Media Cutter missions will be unavailable."
-	return 1
-}
-
-have_smartcut() {
-	resolve_smc_bin >/dev/null 2>&1
-}
+# V241: The existing resolver documentation and implementation were moved
+# before startup dependency checks so probing is available at startup.
+# See #MARKER: SMARTCUT ENGINE DETECTION above detect_optional_tools().
+# Production SmartCut priorities and call sites have not been changed.
 
 # ========================================================
 # #MARKER: FACTORY STARTUP ENVIRONMENT REPORT
@@ -21764,7 +22691,7 @@ show_factory_environment_report() {
 	cols="$(tput cols 2>/dev/null || printf '0')"
 	lines="$(tput lines 2>/dev/null || printf '0')"
 
-	resolve_smc_bin >/dev/null 2>&1 || true
+	resolve_smc_bin --quiet >/dev/null 2>&1 || true
 
 	smc_display="${SMC_BIN:-not found}"
 	template_display="${INTRO_TEMPLATE_DIR:-${FACTORY_HOME}/intro_template}"
@@ -21804,7 +22731,7 @@ smartcut_session_varz_menu() {
 
 		echo -e "${YELLOW}     1) Intro/Outro Find Vars${NC}"
 		echo -e "${YELLOW}     2) SmartCut Cut Vars${NC}"
-		echo -e "${YELLOW}     3) Barfix Lite Vars${NC}"
+		echo -e "${YELLOW}     3) Barfix Lite Vars (On/Off After SmartCut)${NC}"
 		echo
 		echo -e "${YELLOW}     0.) Return${NC}"
 		echo
@@ -21969,6 +22896,9 @@ smartcut_session_varz_menu() {
 				echo -e "${CYAN}============================================================${NC}"
 				echo
 
+				echo -e "${CYAN} = = > Current BARFIX LITE:${NC} ${YELLOW}$([[ "${SMC_BARFIX_LITE_ENABLED:-1}" == 1 ]] && echo ON || echo OFF)${NC}"
+				echo -e "${CYAN} = = > SmartCut Usually Preserves Existing Title / Stream Defaults.${NC}"
+				echo -e "${CYAN} = = > Run BARFIX As Needed; Some FFmpeg Passes Can Reset Defaults.${NC}"
 				echo -e "${YELLOW} = = > Enable Barfix Lite After SmartCut?${NC}"
 				echo -e "${CYAN}     1) Yes${NC}"
 				echo -e "${CYAN}     2) No${NC}"
@@ -22043,7 +22973,7 @@ run_smartcut_menu() {
 
 	have_smartcut || {
 		echo -e "${REB} = = > No SmartCut engine found.${NC}"
-		echo -e "${CYAN} = = > Install:${NC} ${YELLOW}pipx install smartcut${NC}"
+		echo -e "${CYAN} = = > Use local smc.app or register an installed AppImage in startup diagnostics.${NC}"
 		pause
 		return 1
 	}
@@ -22076,7 +23006,7 @@ run_smartcut_menu() {
 
 		echo -e "${YELLOW}     1) Run SmartCut Batch (CSV-driven, no prompts)${NC}"
 		echo -e "${YELLOW}     2) Run SmartCut Single File / Manual Cut Plan${NC}"
-		echo -e "${YELLOW}     3) Set Session VarZ${NC}"
+		echo -e "${YELLOW}     3) Set Session VarZ (Includes BARFIX LITE On/Off)${NC}"
 		echo -e "${YELLOW}     4) Build Trim-Only Batch Map${NC}"
 		echo -e "${YELLOW}     5) Batch Normalize To Mkv Tool${NC}"
 		echo -e "${YELLOW}     6) SMC Custom Cutz${NC}"
@@ -22215,13 +23145,19 @@ run_smartcut_menu() {
 				# --------------------------------------------------------
 				out="$(build_stage_output_name "SMC" "$file")"
 
+				# Never risk overwriting an existing stage output. The common
+				# SmartCut helper also verifies nonempty output and subtitle count.
+				if [[ -e "$out" ]]; then
+					echo -e "${YE} = = > SMC Output Already Exists; Skipping:${NC} ${YELLOW}$out${NC}"
+					pause
+					continue
+				fi
+
 				echo
 				echo -e "${CYAN} = = > Running SmartCut...${NC}"
 				echo
 
-				"$SMC_BIN" "$file" "$out" --cut "$cut_args"
-
-				if [[ $? -eq 0 ]]; then
+				if run_smartcut_colored "$file" "$out" "$cut_args"; then
 					echo -e "${GR} = = > SMC MANUAL COMPLETE:${NC} ${GREEN}$out${NC}"
 
 				if [[ "${PILOT_MODE:-0}" == "1" ]]; then
@@ -22237,6 +23173,9 @@ run_smartcut_menu() {
 					fi
 				else
 					echo -e "${REB} = = > SMC MANUAL FAILED:${NC} ${GREEN}$file${NC}"
+					# No original is archived on a failed cut or failed subtitle guard.
+					# This output did not exist before this operation.
+					rm -f -- "$out"
 				fi
 
 				echo
@@ -22249,7 +23188,7 @@ run_smartcut_menu() {
 				run_smartgap_trim_only_batch_mode
 				;;
 			5)
-				run_batch_normalize_to_mkv_tool
+				run_batch_normalizer
 				;;
 			6)
 				run_clip_join_triage_menu        # placeholder for now
@@ -22261,7 +23200,9 @@ run_smartcut_menu() {
 				run_finalize_menu
 				;;
 			9)
-				create_template_smc
+				if ! create_template_smc; then
+					echo -e "${YE} = = > Template Build Ended Without Success; Returning To SmartCut Menu.${NC}"
+				fi
 				;;
 			*)
 				echo -e "${YE} = = > Invalid Selection.${NC}"
@@ -22473,20 +23414,28 @@ run_smartgap_menu() {
             2)
                 #prompt_normalize_first_workflow # reserved for future rusty
                 #PILOT_MODE=0
-                run_smartcut_menu
+                if ! run_smartcut_menu; then
+                    echo -e "${YE} = = > Smart Media Cutter Unavailable; Returning To SmartGap Menu.${NC}"
+                fi
                 ;;
             3)
                 run_smartgap_trim_only_batch_mode
                 ;;
             4)
                 #prompt_normalize_first_workflow # reserved for future rusty
-                run_smartcut_menu
+                if ! run_smartcut_menu; then
+                    echo -e "${YE} = = > Smart Media Cutter Unavailable; Returning To SmartGap Menu.${NC}"
+                fi
                 ;;
             5)
-                run_join_two_clips
+                if ! run_join_two_clips; then
+                    echo -e "${YE} = = > Join Could Not Complete; Returning To SmartGap Menu.${NC}"
+                fi
                 ;;
             6)
-                run_smartcut_menu
+                if ! run_smartcut_menu; then
+                    echo -e "${YE} = = > Smart Media Cutter Unavailable; Returning To SmartGap Menu.${NC}"
+                fi
                 ;;
             [Qq])
                 return 0
@@ -22536,19 +23485,33 @@ run_join_two_clips() {
         return 1
     fi
 
-    echo -e "${CYAN} = = > Select Part 1:${NC}"
-    select part1 in "${join_sources[@]}"; do
-        [[ -n "${part1:-}" ]] && break
-    done
+    # V244: Reuse Factory's existing colored array picker, not Bash select.
+    # Keep the full original join_sources list for BOTH picks, including
+    # processed clips. The source list is intentionally not restricted to
+    # Triage's raw-source filter. Cancel at either prompt with 0. or q.
+    local -a join_pick=("${join_sources[@]}")
+    if ! pick_one_template_source join_pick "JOIN TWO CLIPS / SELECT PART 1"; then
+        echo -e "${YE} = = > Join Cancelled At Part 1.${NC}"
+        return 0
+    fi
+    part1="${join_pick[0]}"
 
-    echo
-    echo -e "${CYAN} = = > Select Part 2:${NC}"
-    select part2 in "${join_sources[@]}"; do
-        [[ -n "${part2:-}" ]] && break
-    done
+    join_pick=("${join_sources[@]}")
+    if ! pick_one_template_source join_pick "JOIN TWO CLIPS / SELECT PART 2"; then
+        echo -e "${YE} = = > Join Cancelled At Part 2. Part 1 Is Untouched.${NC}"
+        return 0
+    fi
+    part2="${join_pick[0]}"
 
     base1="${part1%.*}"
     out="JOINED_${base1}.mkv"
+
+    # This is a non-destructive Factory tool: never overwrite a prior join.
+    if [[ -e "$out" ]]; then
+        echo -e "${YE} = = > Joined Output Already Exists; Refusing Overwrite:${NC} ${YELLOW}$out${NC}"
+        pause
+        return 0
+    fi
 
     echo
     echo -e "${CYAN} = = > Part 1:${NC} $part1"
@@ -22556,7 +23519,7 @@ run_join_two_clips() {
     echo -e "${CYAN} = = > Output:${NC} $out"
     echo
 
-    if ! ask_yes_no " = = > Proceed With Join? (y/n): "; then
+    if ! ask_yes_no " = = > Proceed With Join? (y/n or 1/2): "; then
         echo -e "${YELLOW} = = > Join Canceled.${NC}"
         pause
         return 0
@@ -22573,13 +23536,19 @@ run_join_two_clips() {
     echo
     echo -e "${CYAN} = = > Joining Clips...${NC}"
 
+    # Explicit stream mapping prevents FFmpeg's default behavior of selecting
+    # just one subtitle track or audio track from the concat input.
+    # Note: the two source files still need compatible stream layouts/codecs.
     if ffmpeg -hide_banner -loglevel error -nostdin \
         -f concat -safe 0 -i "$join_list" \
-        -c copy "$out" -y; then
+        -map 0 -c copy "$out" -y && [[ -s "$out" ]] && \
+        factory_verify_subtitle_retention "$part1" "$out" && \
+        factory_verify_subtitle_retention "$part2" "$out"; then
         echo -e "${GR} = = > Joined Output Created: $out${NC}"
     else
-        echo -e "${REB} = = > Join failed.${NC}"
-        echo -e "${YE} = = > Tip:Both Files Should Be Similarly Prepared Before Joining.${NC}"
+        rm -f -- "$out"
+        echo -e "${REB} = = > Join Failed Or Subtitle Tracks Were Not Retained.${NC}"
+        echo -e "${YE} = = > Both Sources Preserved. Input Stream Layouts Must Be Compatible.${NC}"
     fi
 
     rm -rf "$join_tmpdir"
@@ -22741,6 +23710,295 @@ triage_choose_single_source_file() {
 	done
 }
 
+# ================================================================
+# #MARKER: SMC CLI EXPERIMENTAL WORKBENCH / TRIAGE OPTION 4
+# ================================================================
+# PURPOSE:
+# - Investigate whether either installed SmartCut CLI can join TWO distinct
+#   input files. Existing FFmpeg Join Two Clips remains authoritative.
+# - Use Factory's current working-file picker for each input, with no staging,
+#   source rename, source deletion, or OEM archive operation.
+# - Capture exact executable, version/help identity, selected inputs, tested
+#   command, stdout/stderr, exit status, and ffprobe measurements.
+# - Each explicitly approved run creates a unique experiment directory in
+#   the CURRENT WORKING FOLDER: SMC_CLI_EXPERIMENTS/RUN_*.
+# - An unsuccessful command is evidence; it does NOT prove the engine lacks
+#   a joining feature. It may simply use different CLI syntax.
+# - No workbench preference is persisted. Shared factory.conf is unchanged.
+#
+# EDITING INSTRUCTIONS:
+# - Ordinary CLI syntax trials change ONLY the marked command builder below.
+# - Do not edit file pickers, execution/logging, or output verification just
+#   to test a different --option. A marker-to-marker pasteover is sufficient.
+# - Do NOT insert eval, sh -c, -y, or destructive source operations.
+# ================================================================
+
+# ======================================================================
+# #MARKER: SMC CLI EXPERIMENTAL COMMAND - START
+# ======================================================================
+# THIS IS THE ISOLATED, COPY/PASTE-REPLACEABLE COMMAND AREA.
+#   $SMC_BIN  = explicitly selected commercial smc.app AppImage
+#   $CLIP_A   = absolute path of first working-directory input
+#   $CLIP_B   = absolute path of second working-directory input
+#   $OUT_FILE = fresh, reserved output path under a unique RUN_* directory
+#
+# REPLACE ONLY THIS FUNCTION when testing new hypotheses. Preserve its name
+# and keep assigning SMC_TEST_CMD as a Bash ARRAY so spaces in filenames work.
+#
+# CURRENT HYPOTHESIS (UNVERIFIED):
+#   <engine> --join <A> <B> --output <destination>
+# This is deliberately a CLI syntax TEST, not a claim that either version
+# actually supports --join. Read the captured --help in the workbench first.
+# ======================================================================
+smc_build_experimental_join_command() {
+    local SMC_BIN="$1" CLIP_A="$2" CLIP_B="$3" OUT_FILE="$4"
+    SMC_TEST_CMD=(
+        "$SMC_BIN"
+        --join "$CLIP_A" "$CLIP_B"
+        --output "$OUT_FILE"
+    )
+}
+# ======================================================================
+# #MARKER: SMC CLI EXPERIMENTAL COMMAND - END
+# ======================================================================
+
+# ================================================================
+# #MARKER: SMC CLI EXPERIMENT RESULT PROBES
+# ================================================================
+# ffprobe must exit successfully; a failed ffprobe is never treated as zero
+# streams. Capture counts, stream types, codecs, duration, and file sizes.
+# Neither input nor output is modified here.
+smc_experiment_probe_file() {
+    local name="$1" file="$2" logfile="$3"
+    local kind count duration total_size info
+    {
+        printf '\n--- %s ---\n' "$name"
+        printf 'Path: %s\n' "$file"
+        if [[ ! -s "$file" ]]; then
+            printf 'Status: MISSING OR EMPTY\n'
+            return 1
+        fi
+        if ! info="$(ffprobe -v error -show_entries \
+            stream=index,codec_type,codec_name:format=duration,size \
+            -of default=noprint_wrappers=1 "$file" 2>&1)"; then
+            printf 'Status: FFPROBE FAILED\n%s\n' "$info"
+            return 1
+        fi
+        printf 'Status: FFPROBE OK\n%s\n' "$info"
+        for kind in v a s t; do
+            count="$(ffprobe -v error -select_streams "$kind" \
+                -show_entries stream=index -of csv=p=0 "$file" | \
+                awk 'NF {n++} END {print n+0}')"
+            printf 'Stream count (%s): %s\n' "$kind" "$count"
+        done
+        duration="$(ffprobe -v error -show_entries format=duration \
+            -of default=noprint_wrappers=1:nokey=1 "$file" 2>/dev/null || true)"
+        total_size="$(wc -c < "$file")"
+        printf 'Duration: %s\nFile bytes: %s\n' "${duration:-unknown}" "$total_size"
+    } >> "$logfile"
+}
+
+# ================================================================
+# #MARKER: SMC CLI WORKBENCH ENGINE PICKER
+# ================================================================
+# Global SMC_WB_ENGINE avoids subshell-copy loss of cached probe details.
+# V244: the picker shows only available AppImages, never the original pipx CLI.
+smc_workbench_select_engine() {
+    local binary choice i=0 selected
+    smc_collect_candidates
+    if (( ${#SMC_CANDIDATES[@]} == 0 )); then
+        echo -e "${YE} = = > No smc.app AppImage was discovered.${NC}"
+        return 1
+    fi
+    echo -e "${CY} = = > SELECT SMARTCUT EXPERIMENTAL ENGINE${NC}"
+    for binary in "${SMC_CANDIDATES[@]}"; do
+        (( i+=1 ))
+        smc_probe_one_engine "$binary"
+        echo -e "${YELLOW}    ${i}) ${binary}${NC}"
+        echo -e "${CY}       ${SMC_PROBE_ID[$binary]} / ${SMC_PROBE_VERSION[$binary]}${NC}"
+        echo -e "${CY}       CLI flags: ${SMC_PROBE_HELP_FLAGS[$binary]}${NC}"
+    done
+    echo -e "${YELLOW}    0.) Return${NC}"
+    read -r -p ' = = > Select engine: ' choice
+    [[ "$choice" =~ ^[0-9]{1,3}$ ]] || return 1
+    selected=$((10#$choice))
+    (( selected >= 1 && selected <= ${#SMC_CANDIDATES[@]} )) || return 1
+    SMC_WB_ENGINE="${SMC_CANDIDATES[$((selected-1))]}"
+    return 0
+}
+
+# ================================================================
+# #MARKER: SMC CLI WORKBENCH RUNNER / LOGGING / VERDICT
+# ================================================================
+run_smc_cli_experimental_workbench() {
+    local clip_a_local clip_b_local CLIP_A CLIP_B OUT_FILE SMC_BIN
+    local root run_dir report_file stdout_file stderr_file answer
+    local cmd_print rc duration_a duration_b duration_out input_sum
+    local sub_a sub_b sub_out join_note=""
+    local -a SMC_TEST_CMD=()
+
+    clear
+    echo -e "${CYAN}===============================================================${NC}"
+    echo -e "${CYAN}       SMARTCUT CLI EXPERIMENTAL WORKBENCH / OPTION 4          ${NC}"
+    echo -e "${CYAN}===============================================================${NC}"
+    echo -e "${YE} = = > EXPERIMENT ONLY. Production FFmpeg join is untouched.${NC}"
+    echo -e "${GREEN} = = > Support Them Here: ${RE}https://${BW}smartmediacutter${CY}.com/${NC}"
+    echo
+
+    SMC_WB_ENGINE=""
+    if ! smc_workbench_select_engine; then
+        echo -e "${YE} = = > Workbench canceled: no engine selected.${NC}"
+        pause
+        return 0
+    fi
+    SMC_BIN="$SMC_WB_ENGINE"
+
+    # Reuse the existing triage working-file picker, not a competing picker.
+    echo -e "${CY} = = > Select CLIP A (first):${NC}"
+    if ! clip_a_local="$(triage_choose_single_working_file)"; then return 0; fi
+    echo -e "${CY} = = > Select CLIP B (second):${NC}"
+    if ! clip_b_local="$(triage_choose_single_working_file)"; then return 0; fi
+    if [[ "$clip_a_local" == "$clip_b_local" ]]; then
+        echo -e "${YE} = = > Choose two distinct source clips for this experiment.${NC}"
+        pause
+        return 0
+    fi
+    CLIP_A="$PWD/$clip_a_local"
+    CLIP_B="$PWD/$clip_b_local"
+    if [[ ! -f "$CLIP_A" || ! -f "$CLIP_B" ]]; then
+        echo -e "${REB} = = > Source file vanished; no command was run.${NC}"
+        pause
+        return 1
+    fi
+
+    # Dry construction for preview, without creating anything yet. The
+    # pending output path is symbolic until confirmation and allocation.
+    OUT_FILE="$PWD/SMC_CLI_EXPERIMENTS/RUN_TO_BE_ASSIGNED/SMC_JOIN_TEST.mkv"
+    smc_build_experimental_join_command "$SMC_BIN" "$CLIP_A" "$CLIP_B" "$OUT_FILE"
+    if (( ${#SMC_TEST_CMD[@]} == 0 )); then
+        echo -e "${REB} = = > Command builder returned an empty argument array.${NC}"
+        pause
+        return 1
+    fi
+    printf -v cmd_print '%q ' "${SMC_TEST_CMD[@]}"
+    echo
+    echo -e "${CY} = = > Engine :${NC} ${YELLOW}$SMC_BIN${NC}"
+    echo -e "${CY} = = > Identity:${NC} ${YELLOW}${SMC_PROBE_ID[$SMC_BIN]:-unknown}${NC}"
+    echo -e "${CY} = = > Version :${NC} ${YELLOW}${SMC_PROBE_VERSION[$SMC_BIN]:-unknown}${NC}"
+    echo -e "${CY} = = > Help Flags:${NC} ${YELLOW}${SMC_PROBE_HELP_FLAGS[$SMC_BIN]:-unknown}${NC}"
+    echo -e "${CY} = = > Captured help excerpt:${NC}"
+    printf '%s\n' "${SMC_PROBE_HELP_TEXT[$SMC_BIN]:-(no help text reported)}"
+    echo -e "${CY} = = > CLIP A:${NC} ${GREEN}$CLIP_A${NC}"
+    echo -e "${CY} = = > CLIP B:${NC} ${GREEN}$CLIP_B${NC}"
+    echo -e "${CY} = = > Command Preview (output RUN folder assigned after approval):${NC}"
+    printf '%s\n' "$cmd_print"
+    echo -e "${YE} = = > UNVERIFIED CLI HYPOTHESIS; NO MEDIA WILL BE ARCHIVED.${NC}"
+    echo
+    read -r -p ' = = > Run this experiment and save its logs? (y/N): ' answer
+    [[ "$answer" == [Yy] || "$answer" == [Yy][Ee][Ss] ]] || return 0
+
+    root="$PWD/SMC_CLI_EXPERIMENTS"
+    if ! mkdir -p -- "$root"; then
+        echo -e "${REB} = = > Could not create experiment folder.${NC}"
+        pause
+        return 1
+    fi
+    run_dir="$(mktemp -d "$root/RUN_$(date +%Y%m%d_%H%M%S)_XXXXXX")" || return 1
+    OUT_FILE="$run_dir/SMC_JOIN_TEST.mkv"
+    report_file="$run_dir/report.txt"
+    stdout_file="$run_dir/stdout.txt"
+    stderr_file="$run_dir/stderr.txt"
+    smc_build_experimental_join_command "$SMC_BIN" "$CLIP_A" "$CLIP_B" "$OUT_FILE"
+    printf -v cmd_print '%q ' "${SMC_TEST_CMD[@]}"
+    echo -e "${CY} = = > FINAL EXACT COMMAND (real, unique output path):${NC}"
+    printf '%s\n' "$cmd_print"
+    read -r -p ' = = > Execute exactly this command? (y/N): ' answer
+    if [[ "$answer" != [Yy] && "$answer" != [Yy][Ee][Ss] ]]; then
+        rmdir -- "$run_dir" 2>/dev/null || true
+        echo -e "${YE} = = > Experiment canceled before command execution.${NC}"
+        return 0
+    fi
+
+    {
+        printf 'THE_FACTORY %s / SMC CLI EXPERIMENTAL WORKBENCH\n' "$FACTORY_VERSION"
+        printf 'Date: %s\n' "$(date -Is)"
+        printf 'Engine path: %s\n' "$SMC_BIN"
+        printf 'Engine identity: %s\n' "${SMC_PROBE_ID[$SMC_BIN]:-unknown}"
+        printf 'Reported version: %s\n' "${SMC_PROBE_VERSION[$SMC_BIN]:-unknown}"
+        printf 'CLI flags: %s\n' "${SMC_PROBE_HELP_FLAGS[$SMC_BIN]:-unknown}"
+        printf 'Probe status: %s\n' "${SMC_PROBE_NOTES[$SMC_BIN]:-unknown}"
+        printf 'Help excerpt:\n%s\n' "${SMC_PROBE_HELP_TEXT[$SMC_BIN]:-none}"
+        printf 'Clip A: %s\nClip B: %s\n' "$CLIP_A" "$CLIP_B"
+        printf 'Reserved output: %s\n' "$OUT_FILE"
+        printf 'Exact command (shell-escaped): %s\n' "$cmd_print"
+        printf 'Execution timeout: 180 seconds (+2 seconds forced kill)\n'
+    } > "$report_file"
+
+    smc_experiment_probe_file 'SOURCE CLIP A (BEFORE)' "$CLIP_A" "$report_file" || true
+    smc_experiment_probe_file 'SOURCE CLIP B (BEFORE)' "$CLIP_B" "$report_file" || true
+
+    if ! have_cmd timeout; then
+        echo -e "${REB} = = > GNU timeout required to safely execute experimental CLIs.${NC}"
+        printf '\nVerdict: NOT RUN (timeout missing)\n' >> "$report_file"
+        pause
+        return 1
+    fi
+    echo -e "${CY} = = > Running bounded experiment; writing log in:${NC} ${YELLOW}$run_dir${NC}"
+    if timeout -k 2s 180s "${SMC_TEST_CMD[@]}" \
+        </dev/null > "$stdout_file" 2> "$stderr_file"; then
+        rc=0
+    else
+        rc=$?
+    fi
+    printf '\nCLI exit status: %s\n' "$rc" >> "$report_file"
+    if (( rc == 124 || rc == 137 )); then
+        printf 'CLI was terminated by the bounded experiment timeout.\n' >> "$report_file"
+    fi
+
+    if smc_experiment_probe_file 'EXPERIMENT OUTPUT' "$OUT_FILE" "$report_file"; then
+        # Numerical comparisons are informative, not an automatic seal of
+        # quality. More accurate validation needs playback/scene inspection.
+        duration_a="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$CLIP_A" || true)"
+        duration_b="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$CLIP_B" || true)"
+        duration_out="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$OUT_FILE" || true)"
+        if [[ "$duration_a" =~ ^[0-9]+([.][0-9]+)?$ && "$duration_b" =~ ^[0-9]+([.][0-9]+)?$ && "$duration_out" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            input_sum="$(awk -v a="$duration_a" -v b="$duration_b" 'BEGIN{printf "%.3f", a+b}')"
+            printf 'Expected A+B duration: %s seconds\nActual output duration: %s seconds\n' "$input_sum" "$duration_out" >> "$report_file"
+            if awk -v expect="$input_sum" -v actual="$duration_out" 'BEGIN{exit !(expect>0 && (actual < expect*0.95 || actual > expect*1.05))}'; then
+                join_note='Output duration differs from A+B by more than 5%; inspect manually.'
+                printf 'DURATION WARNING: %s\n' "$join_note" >> "$report_file"
+            fi
+        fi
+        sub_a="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$CLIP_A" | awk 'NF{n++} END{print n+0}')"
+        sub_b="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$CLIP_B" | awk 'NF{n++} END{print n+0}')"
+        sub_out="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$OUT_FILE" | awk 'NF{n++} END{print n+0}')"
+        printf 'Subtitle tracks A/B/output: %s/%s/%s\n' "$sub_a" "$sub_b" "$sub_out" >> "$report_file"
+        if (( sub_out < sub_a || sub_out < sub_b )); then
+            printf 'SUBTITLE WARNING: Output has fewer tracks than one or both inputs.\n' >> "$report_file"
+            join_note+=' Subtitle-track retention requires review.'
+        fi
+        if (( rc != 0 )); then
+            printf 'CLI EXIT WARNING: Nonzero status despite a probe-readable output. Not an approved join.\n' >> "$report_file"
+            echo -e "${YE} = = > Output is probe-readable but CLI exited ${rc}; NOT an approved join.${NC}"
+        else
+            echo -e "${GR} = = > Experimental media output is probe-readable.${NC}"
+        fi
+        printf 'Verdict: OUTPUT EXISTS AND FFPROBE SUCCEEDED. Manual join verification required.\n' >> "$report_file"
+        if [[ -n "$join_note" ]]; then
+            echo -e "${YE} = = > ${join_note}${NC}"
+        fi
+    else
+        printf 'Verdict: NO VALID OUTPUT. Command syntax may be unsupported.\n' >> "$report_file"
+        echo -e "${YE} = = > No probe-readable output. See stderr and report for evidence.${NC}"
+    fi
+    echo -e "${CY} = = > CLI exit status:${NC} ${YELLOW}$rc${NC}"
+    echo -e "${CY} = = > Experiment report:${NC} ${YELLOW}$report_file${NC}"
+    echo -e "${CY} = = > Command stdout/stderr:${NC} ${YELLOW}$stdout_file / $stderr_file${NC}"
+    echo -e "${YE} = = > Original sources untouched; production joiner unchanged.${NC}"
+    pause
+    return 0
+}
+
 # =========================
 # #MARKER: TRIAGE ONE-FILE REKEY TOOL
 # =========================
@@ -22838,7 +24096,7 @@ run_one_file_normalize_to_mkv_tool() {
 	# - MKV      -> applies playback defaults in-place where supported
 	#
 	local -a sources=()
-	local src pick result
+	local src result
 
 	clear
 	echo -e "${CYAN}================================================${NC}"
@@ -22869,29 +24127,12 @@ run_one_file_normalize_to_mkv_tool() {
 		return 1
 	fi
 
-	while true; do
-		echo
-		echo -e "${CYAN} = = > Select File:${NC} ${YELLOW}[number | 0.=cancel | q]${NC}"
-		echo
-
-		select src in "${filtered[@]}"; do
-			pick="${REPLY//[[:space:]]/}"
-
-			# ========================================================
-			# TEN-KEY EXIT HOOK
-			# ========================================================
-			if is_exit_token "$pick"; then
-				return 0
-			fi
-
-			if [[ -n "${src:-}" ]]; then
-				break 2
-			fi
-
-			echo -e "${REB} = = > Invalid Selection.${NC}"
-			break
-		done
-	done
+	# Keep existing exclusions, but share the colored one-file picker.
+	if ! pick_one_template_source filtered "ONE-FILE NORMALIZE / SELECT SOURCE"; then
+		echo -e "${YE} = = > One-File Normalize Cancelled.${NC}"
+		return 0
+	fi
+	src="${filtered[0]}"
 
 	echo
 	echo -e "${CYAN} = = > Selected:${NC} $src"
@@ -22909,6 +24150,214 @@ run_one_file_normalize_to_mkv_tool() {
 	pause
 }
 
+
+# ============================================================================
+# #MARKER: TRIAGE REMOVE MIDDLE SECTION - START
+# ============================================================================
+# PURPOSE:
+# - Remove an unwanted piece INSIDE a video, keeping material on both sides.
+# - This is the single-source equivalent of a SmartCut intro removal:
+#     INPUT:  [keep before] [REMOVE START .. END] [keep after]
+#     OUTPUT: [keep before] + [keep after]
+# - SmartCut performs the surgery with ONE --cut interval. No need for two
+#   separate clip extractions, a separate join, or a full FFmpeg transcode.
+#
+# PLACEMENT / BOUNDARIES:
+# - Triage Center Option 8, deliberately separate from the experimental
+#   TWO-SOURCE CLI-join workbench (Option 4).
+# - Manual selection of ONE file; user supplies start/end time for removal.
+# - Keep this function bounded by its START/END markers for future pasteovers.
+#
+# SAFETY:
+# - Never rename, archive, overwrite or delete the original source.
+# - Never overwrite an existing output: automatically find a vacant name.
+# - Reject a removed interval that consumes the start/end of the video or
+#   extends beyond the source duration. Tip/Tail tools cover the edges.
+# - Use Factory's EXISTING run_smartcut_colored() so the subtitle count guard
+#   remains authoritative; run ffprobe for duration and video validation.
+# - A suspicious output is left for review, NOT silently certified as good.
+# - SmartCut is required; there is NO automatic FFmpeg fallback here, since
+#   a generic stream-copy workaround can create imprecise joins or lose subs.
+#
+# TIME ENTRY:
+# - Reuse Factory's to_seconds() including its longstanding ten-key "2.20"
+#   interpretation (2 minutes, 20 seconds), as well as HH:MM:SS(.fraction).
+# - 2:20.5 means 2 minutes, 20.5 seconds; 2.20 means 2:20, NOT 2.2s.
+# ============================================================================
+run_middle_section_surgery() {
+    local -a vids=() targets=()
+    local f src duration raw_start raw_end start end
+    local cut_args stem out suffix out_duration expected deviation tolerance
+    local video_codec
+
+    clear
+    echo -e "${CYAN}================================================${NC}"
+    echo -e "${CYAN}       REMOVE MIDDLE SECTION / SMARTCUT        ${NC}"
+    echo -e "${CYAN}================================================${NC}"
+    echo
+    echo -e "${YE} = = > Remove one interval and join what remains in one SMC run.${NC}"
+    echo -e "${YE} = = > The source is NEVER archived or replaced by this tool.${NC}"
+    echo
+
+    shopt -s nullglob nocaseglob
+    vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    shopt -u nullglob nocaseglob
+    for f in "${vids[@]}"; do
+        [[ "$f" =~ ^(OEM_|SUBPACKED_) ]] && continue
+        targets+=("$f")
+    done
+
+    if (( ${#targets[@]} == 0 )); then
+        echo -e "${YE} = = > No Eligible Working Video Files Found.${NC}"
+        pause
+        return 0
+    fi
+
+    # V244: Reuse the same established, colored Factory one-file picker.
+    # Preserve THIS tool's existing exclusions and natural case-insensitive
+    # sort. The picker only selects; its caller owns filtering and cut safety.
+    mapfile -t targets < <(printf '%s\n' "${targets[@]}" | LC_ALL=C sort -fV)
+    if ! pick_one_template_source targets "REMOVE MIDDLE SECTION / SELECT SOURCE"; then
+        echo -e "${YE} = = > Middle Section Surgery Cancelled.${NC}"
+        return 0
+    fi
+    src="${targets[0]}"
+
+    if ! resolve_smc_bin --quiet; then
+        echo -e "${REB} = = > No SmartCut Engine Found. No FFmpeg Substitute Was Run.${NC}"
+        pause
+        return 1
+    fi
+    if ! duration="$(ffprobe -v error -show_entries format=duration \
+        -of default=noprint_wrappers=1:nokey=1 "$src" 2>/dev/null)" \
+        || [[ ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        echo -e "${REB} = = > Cannot Read Source Duration:${NC} ${YELLOW}$src${NC}"
+        pause
+        return 1
+    fi
+
+    echo
+    echo -e "${CYAN} = = > Source:${NC} ${GREEN}$src${NC}"
+    echo -e "${CYAN} = = > Duration:${NC} ${YELLOW}$(format_seconds_hms "$duration")${NC}"
+    echo -e "${CYAN} = = > SmartCut Engine:${NC} ${YELLOW}$SMC_BIN${NC}"
+    echo
+
+    while true; do
+        prompt_read " = = > Unwanted Piece START (seconds or HH:MM:SS | q=cancel): " raw_start
+        if is_exit_token "$raw_start"; then return 0; fi
+        prompt_read " = = > Unwanted Piece END   (seconds or HH:MM:SS | q=cancel): " raw_end
+        if is_exit_token "$raw_end"; then return 0; fi
+
+        # to_seconds() returns 0 for some malformed values, so reject
+        # malformed raw entries BEFORE calling it; require both sides to
+        # survive and ensure the requested cut fits the actual file.
+        if [[ ! "$raw_start" =~ ^[0-9]+([.][0-9]+)?$ &&
+              ! "$raw_start" =~ ^[0-9]+:[0-9]+([.][0-9]+)?$ &&
+              ! "$raw_start" =~ ^[0-9]+:[0-9]+:[0-9]+([.][0-9]+)?$ ]] ||
+           [[ ! "$raw_end" =~ ^[0-9]+([.][0-9]+)?$ &&
+              ! "$raw_end" =~ ^[0-9]+:[0-9]+([.][0-9]+)?$ &&
+              ! "$raw_end" =~ ^[0-9]+:[0-9]+:[0-9]+([.][0-9]+)?$ ]]; then
+            echo -e "${REB} = = > Invalid Time Entry. Use Seconds Or HH:MM:SS.${NC}"
+            continue
+        fi
+        start="$(to_seconds "$raw_start")"
+        end="$(to_seconds "$raw_end")"
+        if ! awk -v s="$start" -v e="$end" -v d="$duration" \
+            'BEGIN { exit !(s > 0 && e > s && e < d) }'; then
+            echo -e "${REB} = = > Invalid Interval: Need 0 < START < END < Source Duration.${NC}"
+            continue
+        fi
+        break
+    done
+
+    stem="${src%.*}"
+    out="MIDSNIP_${stem}.mkv"
+    suffix=1
+    while [[ -e "$out" || -L "$out" ]]; do
+        out="MIDSNIP_${stem}_${suffix}.mkv"
+        ((suffix+=1))
+    done
+
+    # ====================================================================
+    # #MARKER: TRIAGE MIDDLE CUT COMMAND - START
+    # ====================================================================
+    # This is the production SmartCut cut ARGUMENT for removing one interval.
+    # For later changes to the cut syntax, edit ONLY this marked area.
+    # File picking, name collision checks, confirmation and verification
+    # deliberately remain outside this block.
+    cut_args="${start},${end}"
+    # ====================================================================
+    # #MARKER: TRIAGE MIDDLE CUT COMMAND - END
+    # ====================================================================
+
+    echo
+    echo -e "${CYAN} = = > Source:${NC} ${GREEN}$src${NC}"
+    echo -e "${CYAN} = = > REMOVE:${NC} ${YELLOW}$(format_seconds_hms "$start")${NC} ${CYAN}through${NC} ${YELLOW}$(format_seconds_hms "$end")${NC}"
+    echo -e "${CYAN} = = > Output:${NC} ${GREEN}$out${NC}"
+    smc_explain_cut_plan "$cut_args"
+    echo -e "${CYAN} = = > Command About To Execute:${NC}"
+    printf '    %q ' "$SMC_BIN" "./$src" "./$out" '--cut' "$cut_args"
+    printf '\n\n'
+    if ! ask_yes_no " = = > Remove This Piece In One SmartCut Pass? (y/n or 1/2): "; then
+        echo -e "${YE} = = > Middle Section Surgery Cancelled.${NC}"
+        pause
+        return 0
+    fi
+
+    # SmartCut takes a single source and concatenates the two retained
+    # intervals internally. The prefix and output protection ensure this
+    # tool NEVER touches the source, even when rerun on the same filename.
+    if ! run_smartcut_colored "./$src" "./$out" "$cut_args"; then
+        rm -f -- "$out"  # Only the newly reserved output, not the source.
+        echo -e "${REB} = = > SmartCut Cut Failed / Failed Subtitle Retention.${NC}"
+        pause
+        return 1
+    fi
+
+    # Do not call a successful process launch a verified video. Check there
+    # is a video stream, a readable duration, and reasonable timing change.
+    video_codec="$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name \
+        -of default=noprint_wrappers=1:nokey=1 "$out" 2>/dev/null || true)"
+    out_duration="$(ffprobe -v error -show_entries format=duration \
+        -of default=noprint_wrappers=1:nokey=1 "$out" 2>/dev/null || true)"
+    if [[ -z "$video_codec" || ! "$out_duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        echo -e "${REB} = = > Verification Incomplete. Output Retained For Inspection:${NC} ${YELLOW}$out${NC}"
+        echo -e "${YE} = = > Original Source Remains Untouched.${NC}"
+        pause
+        return 1
+    fi
+
+    expected="$(awk -v d="$duration" -v s="$start" -v e="$end" \
+        'BEGIN {printf "%.3f", d - (e-s)}')"
+    deviation="$(awk -v a="$out_duration" -v b="$expected" \
+        'BEGIN {x=a-b; if(x<0)x=-x; printf "%.3f", x}')"
+    # Use a bounded tolerance scaled to the removed piece. An unconditional
+    # two-second allowance could falsely approve an entirely uncut video
+    # when the unwanted interval itself is only two seconds long.
+    # Container timestamps may still disagree slightly, so ambiguous results
+    # are retained for inspection rather than declared successful.
+    tolerance="$(awk -v s="$start" -v e="$end"         'BEGIN {t=(e-s)*0.20; if(t<0.15)t=0.15; if(t>0.75)t=0.75; printf "%.3f", t}')"
+    if ! awk -v diff="$deviation" -v tol="$tolerance" \
+        'BEGIN {exit !(diff <= tol)}'; then
+        echo -e "${YE} = = > WARNING: Output Duration Differs From Expected By ${deviation}s.${NC}"
+        echo -e "${YE} = = > Output Retained, Not Automatically Approved: ${out}${NC}"
+        echo -e "${YE} = = > Original Source Remains Untouched.${NC}"
+        pause
+        return 1
+    fi
+
+    echo
+    echo -e "${GR} = = > Middle Section Removed With SmartCut.${NC}"
+    echo -e "${CYAN} = = > Expected Duration:${NC} ${YELLOW}${expected}s${NC}"
+    echo -e "${CYAN} = = > Output Duration:${NC}   ${YELLOW}${out_duration}s${NC}"
+    echo -e "${CYAN} = = > Output:${NC} ${GREEN}$out${NC}"
+    echo -e "${GR} = = > Original Source Retained For Comparison.${NC}"
+    pause
+    return 0
+}
+# ============================================================================
+# #MARKER: TRIAGE REMOVE MIDDLE SECTION - END
+# ============================================================================
 
 # =========================
 # #MARKER: TRIAGE TIP SNIP
@@ -23409,10 +24858,11 @@ run_clip_join_triage_menu() {
 		echo -e "${YELLOW}     1) Clip_Grab BitZ From VidZ${NC}"
 		echo -e "${YELLOW}     2) Join Two Clips Into One${NC}"
 		echo -e "${YELLOW}     3) Tip / Tail Surgery${NC}"
-		echo -e "${YELLOW}     4) Reserved / Future Triage Tool${NC}"
+		echo -e "${YELLOW}     4) SmartCut CLI Experimental Workbench${NC}"
 		echo -e "${YELLOW}     5) One-File Normalize To MKV / Playback Defaults${NC}"
 		echo -e "${YELLOW}     6) Rekey This File First${NC}"
 		echo -e "${YELLOW}     7) BARFIX Title + Playback Tools${NC}"
+		echo -e "${YELLOW}     8) Remove Middle Section (SmartCut One-Pass)${NC}"
 		echo
 		echo -e "${YELLOW}     0.) Return  (or q)  =  Quit${NC}"
 		echo
@@ -23433,15 +24883,15 @@ run_clip_join_triage_menu() {
 				run_custom_cut
 				;;
 			2)
-				run_join_two_clips
+				if ! run_join_two_clips; then
+					echo -e "${YE} = = > Join Could Not Complete; Returning To Triage Menu.${NC}"
+				fi
 				;;
 			3)
 				run_tip_tail_surgery_menu
 				;;
 			4)
-				echo
-				echo -e "${YE} = = > Option 4 Is Reserved For A Future Triage Tool.${NC}"
-				pause
+				run_smc_cli_experimental_workbench
 				;;
 			5)
 				run_one_file_normalize_to_mkv_tool
@@ -23451,6 +24901,11 @@ run_clip_join_triage_menu() {
 				;;
 			7)
 				run_barfix
+				;;
+			8)
+				if ! run_middle_section_surgery; then
+					echo -e "${YE} = = > Middle Section Surgery Did Not Complete; Returning To Triage Menu.${NC}"
+				fi
 				;;
 			*)
 				echo -e "${REB} = = > Invalid.${NC}"
@@ -25094,33 +26549,16 @@ run_custom_cut() {
     # =========================
     # PURPOSE:
     # - Let User Pick A Source File
-    # - Allow Backing Out Cleanly With q Or 0
+    # - Allow Backing Out Cleanly With 0. Or q
     #
-    local pick
-    while true; do
-        echo
-        echo -e "${CYAN} = = > Select File:${NC} ${YELLOW}[number | q=cancel]${NC}"
-        echo
-
-        select src in "${filtered_sources[@]}"; do
-            pick="${REPLY//[[:space:]]/}"
-            # ========================================================
-            # TEN-KEY EXIT HOOK
-            # ========================================================
-            if is_exit_token "$pick"; then
-                echo -e "${YELLOW} = = > Custom Cut Cancelled.${NC}"
-                pause
-                return 0
-            fi
-
-            if [[ -n "${src:-}" ]]; then
-                break 2
-            fi
-
-            echo -e "${RE} = = > Invalid Selection. Enter A Listed Number, or q to cancel.${NC}"
-            break
-        done
-    done
+    # Reuse Factory's shared colored single-source picker, preserving
+    # all Custom Cut exclusions, and ten-key / q cancellation.
+    if ! pick_one_template_source filtered_sources "CUSTOM CUT / SELECT SOURCE"; then
+        echo -e "${YELLOW} = = > Custom Cut Cancelled.${NC}"
+        pause
+        return 0
+    fi
+    src="${filtered_sources[0]}"
 
     echo
     echo -e "${CYAN}     ========================================================${NC}"
@@ -25150,13 +26588,12 @@ run_custom_cut() {
     #
     local start_raw end_raw start end cut_dur
     while true; do
-	    echo
-        echo -e "${CYAN} = = > Enter Cut Range:${NC}"
-        echo -e "${YELLOW} = = >  Start: ${NC}"
-        read -r start_raw
-        echo -e "${YELLOW} = = >    End: ${NC}"
-        read -r end_raw
-	    echo
+		echo
+		echo -e "${CYAN} = = > Enter Cut Range:${NC}"
+		read -r -p "$(echo -e "${YELLOW} = = >  Start: ${NC}${GREEN}")" start_raw
+		read -r -p "$(echo -e "${YELLOW} = = >    End: ${NC}${GREEN}")" end_raw
+		echo -ne "${NC}"
+		echo
 
         start="$(to_seconds "$start_raw")"
         end="$(to_seconds "$end_raw")"
@@ -25236,16 +26673,23 @@ run_custom_cut() {
     # - No Keyframe Analysis Or Rebuild Pipeline
     #
     # DESIGN:
-    # - Re-Encode For Predictable Results Across Mixed Source Formats
+    # - Re-Encode Video And Audio For Predictable Results.
+    # - Preserve embedded subtitle streams and Matroska font attachments.
+    # - Apply the SAME cut interval to video, audio, and subtitle packets:
+    #   filtering video/audio alone would otherwise leave subtitle timestamps
+    #   referring to the full, uncut original.
+    # - Post-input -ss seeks accurately; -t limits the output interval.
+    # - Subtitle codec copying is intentional: do not silently discard tracks.
+    #   If a source subtitle codec cannot be remuxed into MKV, fail safely.
     #
     if run_with_progress "Cutting custom clip: $(basename "$src")" \
       ffmpeg -hide_banner -loglevel error -nostdin -y \
-      -i "$src" \
-      -map 0:v:0 -map "0:a?" \
-      -vf "trim=start=${start}:duration=${cut_dur},setpts=PTS-STARTPTS" \
-      -af "atrim=start=${start}:duration=${cut_dur},asetpts=PTS-STARTPTS" \
+      -i "$src" -ss "$start" -t "$cut_dur" \
+      -map 0:v:0 -map "0:a?" -map "0:s?" -map "0:t?" \
+      -vf "setpts=PTS-STARTPTS" \
+      -af "asetpts=PTS-STARTPTS" \
       -c:v libx264 -crf 18 -preset veryfast \
-      -c:a aac -b:a 160k \
+      -c:a aac -b:a 160k -c:s copy -c:t copy \
       "$temp_cut"; then
         :
     else
@@ -25268,11 +26712,28 @@ run_custom_cut() {
     fps_calc=$(echo "$fps" | awk -F'/' '{if ($2>0) printf "%.0f", $1/$2}')
     [[ -z "$fps_calc" ]] && fps_calc=24
 
-    ffmpeg -hide_banner -loglevel error -nostdin -y -i "$temp_cut" \
+    # Explicit -map 0 prevents the second encode from stripping the embedded
+    # subtitle and attachment streams preserved by the first pass.
+    if ! ffmpeg -hide_banner -loglevel error -nostdin -y -i "$temp_cut" \
+        -map 0 \
         -c:v libx264 -preset medium \
         -g "$fps_calc" -keyint_min "$fps_calc" \
         -sc_threshold 0 \
-        -c:a copy "$candidate"
+        -c:a copy -c:s copy -c:t copy "$candidate"; then
+        echo -e "${REB} = = > Custom Cut Final Encode Failed; Source Preserved.${NC}"
+        rm -f -- "$candidate" "$temp_cut"
+        rmdir "$custom_tmpdir" 2>/dev/null || true
+        pause
+        return 1
+    fi
+
+    # Verify expected subtitle streams before declaring successful output.
+    if ! factory_verify_subtitle_retention "$src" "$candidate"; then
+        rm -f -- "$candidate" "$temp_cut"
+        rmdir "$custom_tmpdir" 2>/dev/null || true
+        pause
+        return 1
+    fi
 
     # =========================
     # #MARKER: CUSTOM CUT TEMP CLEANUP
@@ -25462,15 +26923,235 @@ restore_OEM_prefix() {
     return 0
 }
 
+# ========================================================
+# #MARKER: BATCH NORMALIZER SHARED SOURCE DISCOVERY
+# ========================================================
+# Reuse exactly the same filename/extension discovery for REKEY and COMPAT.
+# COMPAT narrows that candidate set to HEVC (8- or 10-bit) using ffprobe.
+# Neither policy recurses into generated stages or the intro-template assets.
+batch_normalizer_collect_targets() {
+	local -n _targets_out=$1
+	local policy="${2:-REKEY}"
+	local -a candidates=()
+	local file
+	_targets_out=()
+	shopt -s nullglob nocaseglob
+	candidates=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+	shopt -u nullglob nocaseglob
+	for file in "${candidates[@]}"; do
+		case "${file,,}" in
+			rekey_*|compat_*|smc_*|pilot_smc_*|barfix_*|subpacked_*|oem_*|intro_template.mkv|intro_template_*) continue ;;
+		esac
+		if [[ "$policy" == "COMPAT" ]]; then
+			# Stage 6: HEVC SDR, HDR10/PQ and HLG share the approved 8-bit
+			# H.264 path. HDR remains HDR-signaled; this is NOT tone mapping.
+			if ! compatibility_source_supported "$file"; then continue; fi
+		fi
+		_targets_out+=("$file")
+	done
+}
+
+# ========================================================
+# #MARKER: COMPATIBILITY SOURCE ELIGIBILITY
+# ========================================================
+# HEVC only. SDR, 10-bit SDR, HDR10/PQ and HLG are eligible; the existing
+# COMPAT encoder produces 8-bit H.264 without tone mapping for ALL of them.
+# HDR sources MUST retain HDR transfer/color signaling (verified after encode).
+# This does NOT turn HDR into color-accurate SDR on ordinary displays.
+compatibility_source_supported() {
+	local file="$1" probe
+	probe="$(ffprobe -v error -select_streams v:0 \
+		-show_entries stream=codec_name -of default=nw=1 -- "$file" 2>/dev/null)" || return 1
+	[[ $'\n'"$probe"$'\n' == *$'\ncodec_name=hevc\n'* ]]
+}
+
+# ========================================================
+# #MARKER: COMPATIBILITY SOURCE COLOR POLICY DISPLAY
+# ========================================================
+# Report what the source metadata ACTUALLY says. Pixel format identifies
+# the stored format; transfer metadata distinguishes PQ/HLG from SDR.
+# An unspecified transfer must not be mislabeled SDR or HDR.
+# Display-only: the existing x264/CRF/pixel-format worker is unchanged.
+compatibility_source_profile() {
+	local file="$1" probe pix_fmt transfer
+	probe="$(ffprobe -v error -select_streams v:0 \
+		-show_entries stream=pix_fmt,color_transfer -of default=nw=1 -- "$file" 2>/dev/null)" || return 1
+	pix_fmt="$(printf '%s\n' "$probe" | sed -n 's/^pix_fmt=//p' | head -n 1)"
+	transfer="$(printf '%s\n' "$probe" | sed -n 's/^color_transfer=//p' | head -n 1)"
+	pix_fmt="${pix_fmt:-unknown-pixel-format}"
+	case "$transfer" in
+		smpte2084) printf '%s\n' "${pix_fmt} / HDR10-PQ -> 8-bit H.264 (HDR-signaled, no tone mapping)" ;;
+		arib-std-b67) printf '%s\n' "${pix_fmt} / HLG -> 8-bit H.264 (HDR-signaled, no tone mapping)" ;;
+		bt709|bt470bg|smpte170m|iec61966-2-1)
+			printf '%s\n' "${pix_fmt} / SDR -> 8-bit H.264" ;;
+		*) printf '%s\n' "${pix_fmt} / transfer ${transfer:-unspecified} -> 8-bit H.264 (no tone mapping)" ;;
+	esac
+}
+
+# ========================================================
+# #MARKER: COMPATIBILITY CONVERSION OUTPUT VERIFICATION
+# ========================================================
+# The COMPAT product is a normal-GOP H.264 distribution/SmartCut candidate,
+# NOT a 1-second-GOP REKEY, and must never be authorized as one.
+# Check video format, source/output duration and preservation of stream TYPES.
+# The FFmpeg worker copies every non-video stream without re-encoding.
+compatibility_output_verified() {
+	local src="$1" out="$2"
+	local video_info src_types out_types src_duration out_duration
+	[[ -s "$src" && -s "$out" ]] || return 1
+	video_info="$(ffprobe -v error -select_streams v:0 \
+		-show_entries stream=codec_name,pix_fmt -of default=nw=1 -- "$out" 2>/dev/null)" || return 1
+	[[ $'\n'"$video_info"$'\n' == *$'\ncodec_name=h264\n'* ]] || return 1
+	[[ $'\n'"$video_info"$'\n' == *$'\npix_fmt=yuv420p\n'* ]] || return 1
+	src_types="$(ffprobe -v error -show_entries stream=codec_type -of default=nw=1:nk=1 -- "$src" 2>/dev/null | LC_ALL=C sort)" || return 1
+	out_types="$(ffprobe -v error -show_entries stream=codec_type -of default=nw=1:nk=1 -- "$out" 2>/dev/null | LC_ALL=C sort)" || return 1
+	[[ -n "$src_types" && "$src_types" == "$out_types" ]] || return 1
+
+	# For HDR sources, reject output that lost PQ/HLG or other known color
+	# tags. A missing tag must never be mistaken for successful SDR conversion.
+	# Ordinary SDR verification stays exactly as it was in Stage 5.
+	local src_color out_color src_transfer key src_value out_value
+	src_color="$(ffprobe -v error -select_streams v:0 \
+		-show_entries stream=color_transfer,color_primaries,color_space \
+		-of default=nw=1 -- "$src" 2>/dev/null)" || return 1
+	src_transfer="$(printf '%s\n' "$src_color" | sed -n 's/^color_transfer=//p' | head -n 1)"
+	if [[ "$src_transfer" == "smpte2084" || "$src_transfer" == "arib-std-b67" ]]; then
+		out_color="$(ffprobe -v error -select_streams v:0 \
+			-show_entries stream=color_transfer,color_primaries,color_space \
+			-of default=nw=1 -- "$out" 2>/dev/null)" || return 1
+		for key in color_transfer color_primaries color_space; do
+			src_value="$(printf '%s\n' "$src_color" | sed -n "s/^${key}=//p" | head -n 1)"
+			[[ -n "$src_value" && "$src_value" != "unknown" ]] || continue
+			out_value="$(printf '%s\n' "$out_color" | sed -n "s/^${key}=//p" | head -n 1)"
+			[[ "$out_value" == "$src_value" ]] || return 1
+		done
+	fi
+
+	src_duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$src" 2>/dev/null)" || return 1
+	out_duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$out" 2>/dev/null)" || return 1
+	awk -v a="$src_duration" -v b="$out_duration" 'BEGIN {
+		if (a !~ /^[0-9]+([.][0-9]+)?$/ || b !~ /^[0-9]+([.][0-9]+)?$/ || a <= 0 || b <= 0) exit 1;
+		d=a-b; if (d<0) d=-d;
+		exit (d <= 1.0 ? 0 : 1)
+	}'
+}
+
+# ========================================================
+# #MARKER: COMPATIBILITY CONVERSION WORKER
+# ========================================================
+# An encoding-policy extension of the same batch normalization machinery.
+# No -g, -keyint_min or forced keyframes: this is NOT a REKEY.
+# Independent CRF default 19, based on the Disengage HEVC Main 10 pilot.
+# Writes a hidden same-directory partial and publishes with mv -n (no
+# overwrite on filesystems without hardlinks). No OEM move or auto-delete.
+normalize_video_compatibility_file() {
+	local src="$1" crf="${2:-$COMPAT_CRF}" out="$3" quiet="${4:-0}"
+	local partial
+	[[ -s "$src" && -n "$out" && "$src" != "$out" ]] || return 1
+	compatibility_source_supported "$src" || return 1
+	[[ "$crf" =~ ^[0-9]+$ ]] && (( crf >= 0 && crf <= 51 )) || return 1
+	if [[ -e "$out" || -L "$out" ]]; then
+		(( quiet == 1 )) || echo -e "${YELLOW} = = > Existing Output Preserved:${NC} $out"
+		return 1
+	fi
+	partial="$(mktemp -- "./.${out%.mkv}.partial.XXXXXXXX.mkv")" || return 1
+	if ! {
+		if (( quiet == 1 )); then
+			ffmpeg -y -hide_banner -nostats -loglevel error -i "$src" -map 0 \
+				-c copy -c:v libx264 -preset slow -crf "$crf" -pix_fmt yuv420p "$partial"
+		else
+			run_with_progress "Compatibility Convert: $(basename "$src")" \
+				ffmpeg -y -hide_banner -nostats -loglevel error -i "$src" -map 0 \
+				-c copy -c:v libx264 -preset slow -crf "$crf" -pix_fmt yuv420p "$partial"
+		fi
+	}; then
+		rm -f -- "$partial"
+		return 1
+	fi
+	if ! compatibility_output_verified "$src" "$partial"; then
+		echo -e "${REB} = = > Compatibility Output Verification Failed:${NC} $src" >&2
+		rm -f -- "$partial"
+		return 1
+	fi
+	# GNU mv -n can return success when it SKIPS an existing target; checking
+	# whether the partial still exists distinguishes that from a real publish.
+	# Works on non-hardlink media as well (e.g. common portable disks).
+	if ! mv -n -- "$partial" "$out" || [[ -e "$partial" ]]; then
+		echo -e "${REB} = = > Output Publish Failed / Collision; Existing File Preserved:${NC} $out" >&2
+		rm -f -- "$partial"
+		return 1
+	fi
+	return 0
+}
+
+# ========================================================
+# #MARKER: BATCH NORMALIZER COMPATIBILITY POLICY
+# ========================================================
+# Same target limiter, load selector, throughput runner, heartbeat and worker
+# status machinery as REKEY. Only source filter, x264 encoding policy and
+# independent CRF differ. Originals remain in place for manual verification.
+run_batch_compatibility_normalizer() {
+	local -a norm_sources=()
+	local max_jobs choice_crf
+	batch_normalizer_collect_targets norm_sources COMPAT
+	if (( ${#norm_sources[@]} == 0 )); then
+		echo -e "${YELLOW} = = > No HEVC source videos found in this directory.${NC}"
+		pause
+		return 0
+	fi
+	echo -e "${CYAN}==========================================================${NC}"
+	echo -e "${CYAN}       BATCH NORMALIZER :: VIDEO COMPATIBILITY            ${NC}"
+	echo -e "${CYAN}==========================================================${NC}"
+	echo -e "${CYAN} = = > Policy:${NC} ${GREEN}HEVC Main / Main 10 -> 8-bit H.264 yuv420p, MKV${NC}"
+	echo -e "${CYAN} = = > Keyframes:${NC} ${GREEN}Encoder defaults (NOT forced 1-second REKEY GOP)${NC}"
+	echo -e "${CYAN} = = > Streams:${NC} ${GREEN}Copy all non-video tracks (audio/subtitles/attachments)${NC}"
+	echo -e "${CYAN} = = > Originals:${NC} ${GREEN}Remain untouched; verify playback and SmartCut first${NC}"
+	echo -e "${YELLOW} = = > HDR10/PQ and HLG: auto-accepted; retained HDR signaling, NO tone mapping.${NC}"
+	echo -e "${YELLOW} = = > HDR output is 8-bit HDR-signaled H.264, NOT color-corrected SDR.${NC}"
+	echo -e "${YELLOW} = = > This is a lossy video re-encode. CRF controls quality, not a size cap.${NC}"
+	echo -e "${YELLOW} = = > Outputs: COMPAT_<original basename>.mkv (separate from REKEY)${NC}"
+	echo
+	if ! limit_targets_interactive norm_sources; then
+		echo -e "${YELLOW} = = > Compatibility selection canceled.${NC}"
+		return 0
+	fi
+	echo -ne "${YELLOW} = = > Compatibility CRF [18-28, Enter=${COMPAT_CRF}, 0.=cancel]: ${NC}${GREEN}"
+	read -r choice_crf
+	echo -e "${NC}"
+	if is_exit_token "$choice_crf"; then return 0; fi
+	choice_crf="${choice_crf:-$COMPAT_CRF}"
+	if [[ ! "$choice_crf" =~ ^(1[89]|2[0-8])$ ]]; then
+		echo -e "${REB} = = > Invalid Compatibility CRF. No Conversion Started.${NC}"
+		return 1
+	fi
+	COMPAT_CRF="$choice_crf"
+	if ! max_jobs="$(rekey_choose_throughput_job_count)"; then return 0; fi
+	echo
+	echo -e "${CYAN} = = > Policy:${NC} ${YELLOW}Compatibility H.264 / yuv420p${NC}"
+	echo -e "${CYAN} = = > Files:${NC} ${YELLOW}${#norm_sources[@]}${NC}"
+	echo -e "${CYAN} = = > CRF:${NC} ${YELLOW}$COMPAT_CRF${NC}"
+	echo -e "${CYAN} = = > Parallel jobs:${NC} ${YELLOW}$max_jobs${NC}"
+	echo -e "${CYAN} = = > Originals retained; output name collisions are never overwritten.${NC}"
+	if ! ask_yes_no " = = > Start Compatibility Conversion? (y/n or 1/2): "; then
+		echo -e "${YELLOW} = = > Compatibility Conversion Canceled.${NC}"
+		return 0
+	fi
+	run_batch_normalizer_throughput "$max_jobs" COMPAT "${norm_sources[@]}"
+}
+
 # ====================================================
 # #MARKER: BATCH NORMALIZER MISSION
 # ====================================================
 # PURPOSE:
-# - Rebuild All Eligible Source Videos In The Current Folder Into REKEY_*.mkv
-#   So Later Template Builder / SMARTGAP Work Can Happen On Cut-Friendly Sources.
+# - Present two policies inside the established batch normalizer:
+#   REKEY_ = cut-friendly 1-second GOP; COMPAT_ = normal-GOP 8-bit H.264.
+# - REKEY remains unchanged for Prepare Sources and REKEY ledger registration.
+# - COMPAT uses the existing batch limiter/concurrency runner with an HEVC-only
+#   source gate and an independent CRF. HDR PQ/HLG is accepted without tone
+#   mapping; HDR video remains HDR-signaled rather than converted to SDR.
 #
 # IMPORTANT:
-# - This Mode Is NON-DESTRUCTIVE.
+# - Both Policies Are NON-DESTRUCTIVE.
 # - Originals Are NOT Deleted, Renamed, Or Modified.
 # - This Means Disk Usage Can Grow Significantly During Processing.
 #
@@ -25490,6 +27171,26 @@ run_batch_normalizer() {
 	local execution_mode
 	local max_jobs
 	local -a norm_sources
+	local policy_choice="${1:-}"
+	if [[ "$policy_choice" != "REKEY" ]]; then
+		clear
+		echo -e "${CYAN}==========================================================${NC}"
+		echo -e "${CYAN}       BATCH NORMALIZER :: SELECT ENCODING POLICY          ${NC}"
+		echo -e "${CYAN}==========================================================${NC}"
+		echo -e "${YELLOW}     1) REKEY — H.264 / 8-bit / 1-second GOP (FFmpeg cut-friendly)${NC}"
+		echo -e "${YELLOW}     2) COMPAT — HEVC to H.264 / 8-bit (normal keyframes)${NC}"
+		echo -e "${YELLOW}     3) MKV — Remux legacy containers (existing MKVs untouched)${NC}"
+		echo -e "${YELLOW}     0.) Return / Cancel${NC}"
+		echo -e "${CYAN} = = > REKEY shortens keyframe intervals; COMPAT preserves normal GOP policy.${NC}"
+		prompt_menu_choice " = = > Choose [1-3 | 0.=return]: " policy_choice
+		if is_exit_token "$policy_choice"; then return 0; fi
+		case "$policy_choice" in
+			1) ;;
+			2) run_batch_compatibility_normalizer; return $? ;;
+			3) run_batch_normalize_to_mkv_tool; return $? ;;
+			*) echo -e "${YELLOW} = = > Invalid Policy. Canceled.${NC}"; return 0 ;;
+		esac
+	fi
                 clear
 	echo
 	echo -e "     ${YEB} WHY ARE YOU HERE , SMARTCUT IS KING .${NC}"
@@ -25552,17 +27253,7 @@ run_batch_normalizer() {
 	# Hide Internal/Generated Products So The Job Cannot Recurse Into Its Own
 	# Outputs Or Into Unrelated Helper Assets.
 	#
-	shopt -s nullglob nocaseglob
-	local -a all_norm_candidates=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
-	shopt -u nullglob nocaseglob
-
-	local f
-	for f in "${all_norm_candidates[@]}"; do
-		[[ "$f" =~ ^(REKEY_|SMC_|BARFIX_|SUBPACKED_|OEM_|PILOT_SMC_) ]] && continue
-		[[ "$f" == "intro_template.mkv" ]] && continue
-		[[ "$f" == intro_template_* ]] && continue
-		norm_sources+=("$f")
-	done
+	batch_normalizer_collect_targets norm_sources REKEY
 
 	if (( ${#norm_sources[@]} == 0 )); then
 		echo -e "${REB} = = > No Eligible Source Videos Found For Batch Normalization.${NC}"
@@ -25645,7 +27336,7 @@ run_batch_normalizer() {
 			fi
 			echo
 
-			run_batch_normalizer_throughput "$max_jobs" "${norm_sources[@]}"
+			run_batch_normalizer_throughput "$max_jobs" REKEY "${norm_sources[@]}"
 			return 0
 			;;
 
@@ -27364,10 +29055,10 @@ run_intro_detection_menu() {
         echo -e "${CYAN}=====================================================${NC}"
         echo
         echo -e "${YELLOW}"
-        echo "     0) Create Introfind Template/Keys outro And intro "
-		echo "     1) Analyze Intro Template / Build Fingerprint Report (Begin Cascading Introfind)"
-        echo "     2) xHash Detection Use outro/intro_template.mkv To Find It (Multi Key Capable)"
-        echo "     3) Hybrid detection Same As Above With Black Detect FallBack (xHash + Blackdetect)"
+        echo "     0) Create Intro / Outro Template"
+		echo "     1) Analyze Template / Build Fingerprint Report (Report Only)"
+        echo "     2) Cascading IntroFind (Structure / Temporal + Local pHash)"
+        echo "     3) Cascading IntroFind + Blackdetect Fallback"
         echo "     7) Blackdetect Only"
         echo
         echo "     10-key exit > 0. (or q) Enter to quit"
@@ -27387,7 +29078,9 @@ run_intro_detection_menu() {
 
         case "$det_choice" in
             0)
-                create_template_smc
+                if ! create_template_smc; then
+                    echo -e "${YE} = = > Template Build Ended Without Success; Returning To Probes Menu.${NC}"
+                fi
                 ;;
 
 			1)
@@ -27429,6 +29122,16 @@ run_intro_detection_menu() {
 				if (( ${INTRO_FINGERPRINT_LOADED:-0} == 1 )); then
 					echo -e "${GR} = = > Structural Fingerprint Loaded${NC}"
 					echo -e "${CYAN}       File:${NC} ${GREEN}$(factory_display_path "$INTRO_FINGERPRINT_FILE")${NC}"
+					# Display-only notice. The established loader still selects its
+					# first matching report; do not silently change IntroFind authority.
+					local -a menu_fingerprint_reports=()
+					shopt -s nullglob nocaseglob
+					menu_fingerprint_reports=("$INTRO_TEMPLATE_DIR"/intro*.fingerprint.txt)
+					shopt -u nullglob nocaseglob
+					if (( ${#menu_fingerprint_reports[@]} > 1 )); then
+						echo -e "${YE}       Multiple Fingerprint Reports Found; First-Match Selection Is In Use.${NC}"
+						echo -e "${YE}       Confirm This Report Belongs To The Intended Intro Template.${NC}"
+					fi
 					echo -e "${CYAN}       Version:${NC} ${YELLOW}$INTRO_FINGERPRINT_VERSION${NC}"
 					echo -e "${CYAN}       Suggested Auto-A:${NC} ${YELLOW}$INTRO_FINGERPRINT_AUTO_A${NC}"
 					echo -e "${CYAN}       Suggested Auto-B:${NC} ${YELLOW}$INTRO_FINGERPRINT_AUTO_B${NC}"
@@ -28858,7 +30561,10 @@ import imagehash
 PY
 then
   echo -e "${REB} = = > xHash Engine Missing Python Modules.${NC}"
-  echo -e "${YE} = = > Install:${NC} python3 -m pip install --user pillow python-imagehash opencv-python"
+  echo -e "${YE} = = > Missing one or more: cv2, PIL, imagehash.${NC}"
+  echo -e "${YE} = = > Mint/Ubuntu support libraries:${NC} sudo apt install python3-opencv python3-pil python3-scipy python3-pywt"
+  echo -e "${YE} = = > ImageHash (user-local, existing dependencies):${NC}"
+  echo -e "${YE}       python3 -m pip install --user --no-deps --break-system-packages 'ImageHash==4.3.2'${NC}"
   pause
   continue
 fi
