@@ -1,3 +1,5 @@
+![Smart Media Cutter logo](logo_head.png)
+
 # Smart Media Cutter — Licensing and Support
 
 THE_FACTORY uses [Smart Media Cutter (SMC)](https://smartmediacutter.com/) as its preferred frame-accurate cutting engine. Factory endeavors to make the fullest practical use of the functionality available without a paid SMC license, while respecting all licensing restrictions.
