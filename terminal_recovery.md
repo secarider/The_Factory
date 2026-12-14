@@ -1,3 +1,7 @@
+![THE_FACTORY logo](TheFactory.png)
+
+**A Linux terminal workshop for preparing, repairing, trimming, and organizing video collections.**
+
 # THE_FACTORY — Terminal Recovery
 
 **Emergency recovery: apparent freeze after encoding**
