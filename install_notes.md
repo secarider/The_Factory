@@ -147,6 +147,8 @@ The older pipx-installed SmartCut command is excluded from engine discovery. Nei
 
 Startup diagnostics report discovered engines, their version and CLI flags when available. Factory also reports the presence and modification time of the default SMC license record when available. This is not verification of license validity, activation, entitlement or expiration. Smart Media Cutter manages its own licensing.
 
+Support them here: [Smart Media Cutter](https://smartmediacutter.com/).
+
 ---
 
 ### scenedetect
