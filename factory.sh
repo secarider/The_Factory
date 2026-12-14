@@ -8,11 +8,11 @@
 # ==============================================================================
 # #MARKER: FACTORY RELEASE IDENTITY
 # ==============================================================================
-# RELEASE: V245.19  |  PREVIOUS: V245.18
-# CHANGES: Extension-aware filename displays; lossless join staging, compatibility and combined-duration validation.
+# RELEASE: V245.21  |  PREVIOUS: V245.20
+# CHANGES: Rescue cascade foundation, advisory diagnostics, verified no-clobber candidates; welcome page.
 # Full release history and test results reside in the separate change manifest.
 # ==============================================================================
-FACTORY_VERSION="V245.19"
+FACTORY_VERSION="V245.21"
 
 # ======================================================================
 # #MARKER: FACTORY DEVELOPMENT RULES
@@ -7009,7 +7009,7 @@ run_media_truth_probe() {
 
 	echo
 	echo -e "${CYAN} = = > Complete Stream Inventory:${NC}"
-	media_truth_stream_rows "$f" '' 'index,codec_type,codec_name,codec_tag_string,duration' 'media'
+	media_truth_stream_rows "$f" '' 'index,codec_type,codec_name,codec_tag_string,duration,field_order,r_frame_rate,avg_frame_rate,time_base:stream_disposition=default,forced,attached_pic' 'media'
     if [[ "$chapter_count" =~ ^[0-9]+$ ]] && (( chapter_count > 0 )); then
         echo -e "${CYAN} = = > Chapter Inventory:${NC}"
         local chapter_rows chapter_row
@@ -7063,6 +7063,12 @@ run_video_truth_probe_menu() {
 		return 0
 	fi
 	run_video_truth_probe "${vids[0]}"
+    if ask_yes_no " = = > Run Short Rescue Diagnostic / Entry Recommendation? (y/n or 1/2): "; then
+        rescue_initial_diagnosis "${vids[0]}"
+    fi
+    if ask_yes_no " = = > Run Full Video / Audio Decode Test? (y/n or 1/2): "; then
+        rescue_truth_full_decode "${vids[0]}" || true
+    fi
 	pause
 }
 
@@ -7119,6 +7125,16 @@ avi_rescue_profile_label() {
 	esac
 }
 
+avi_rescue_profile_explanation() {
+    case "$1" in
+        REMUX) printf '%s\n' 'Rebuild the container and generate missing PTS where possible; copy compressed streams.' ;;
+        DECODE) printf '%s\n' 'Decode recoverable video and encode new H.264 frames; copy other supported streams.' ;;
+        BWDIF) printf '%s\n' 'Rebuild video with deinterlacing. This is a field treatment, not stronger error recovery.' ;;
+        DENOISE) printf '%s\n' 'Rebuild video with noise reduction. This may improve appearance, not structural damage.' ;;
+        LASTCHANCE) printf '%s\n' 'Combine deinterlacing, denoising and a fixed GOP. Current decoder tolerance is unchanged.' ;;
+    esac
+}
+
 avi_rescue_output_name() {
 	local src="$1"
 	local profile="$2"
@@ -7134,133 +7150,223 @@ avi_rescue_output_name() {
 		prefix="RESCUE_${profile}_"
 	fi
 
-	printf '%s%s.mkv\n' "$prefix" "$stem"
+	rescue_available_name "${prefix}${stem}.mkv"
 }
 
+# Shared diagnostic primitive. No persistent artifacts; short probe is advisory.
+# Full verification uses the same strict decoder without the sample limit.
+rescue_decode_has_frames() {
+    awk -F= '$1=="frame" && $2+0>0 {f=1} $1=="progress" && $2=="end" {e=1} END{exit !(f&&e)}' "$1"
+}
+
+# Caller may use advisory recommendation; metadata is not proof of visual condition.
+rescue_initial_diagnosis() {
+    local file="$1" summary field result=0 sample_dir
+    RESCUE_RECOMMENDED=1
+    RESCUE_FIELD=unknown
+    echo -e "${CYAN} = = > INITIAL RESCUE DIAGNOSIS${NC}"
+    factory_filename_line "${CYAN} = = > Source:${NC} " "$file"
+    if summary="$(timeout 30s ffprobe -v error -show_entries format=format_name,duration:stream=index,codec_type,codec_name,field_order,r_frame_rate,avg_frame_rate,time_base -of compact=p=0 -- "$file" 2>/dev/null)" && [[ -n "$summary" ]]; then
+        while IFS= read -r row; do printf '%b     %s%b\n' "$WHITE" "$row" "$NC"; done <<< "$summary"
+    else
+        echo -e "${YE} = = > Metadata inspection incomplete; recovery remains possible.${NC}"
+    fi
+    field="$(timeout 15s ffprobe -v error -select_streams V:0 -show_entries stream=field_order -of default=nw=1:nk=1 "$file" 2>/dev/null)" || field=unknown
+    RESCUE_FIELD="${field:-unknown}"
+    sample_dir="$(mktemp -d)" || return 0
+    echo -e "${CYAN} = = > Checking first 12 seconds (30-second time limit).${NC}"
+    timeout -k 3s 30s ffmpeg -nostdin -hide_banner -nostats -loglevel warning -xerror -err_detect explode -i "$file" -map '0:V?' -map '0:a?' -t 12 -progress pipe:1 -f null - >"$sample_dir/progress" 2>"$sample_dir/log" || result=$?
+    if ((result == 0)) && rescue_decode_has_frames "$sample_dir/progress"; then
+        if [[ -s "$sample_dir/log" ]]; then
+            echo -e "${YE} = = > Sample decode completed with warnings.${NC}"
+        else
+            echo -e "${GR} = = > Sample decode PASS (not a whole-file test).${NC}"
+        fi
+    elif ((result == 124 || result == 137)); then
+        echo -e "${YE} = = > Sample decode timed out; diagnosis inconclusive.${NC}"
+    else
+        echo -e "${YE} = = > Sample decode did not pass; decode reconstruction may help.${NC}"
+        RESCUE_RECOMMENDED=2
+    fi
+    if [[ -s "$sample_dir/log" ]]; then
+        while IFS= read -r row; do printf '%b     %s%b\n' "$WHITE" "$row" "$NC"; done < <(head -8 "$sample_dir/log")
+    fi
+    rm -rf -- "$sample_dir"
+    case "$RESCUE_FIELD" in
+        tt|bb|tb|bt) echo -e "${YE} = = > Interlacing metadata detected; consider BWDIF if deinterlacing is desired.${NC}" ;;
+        progressive) echo -e "${CYAN} = = > Progressive metadata; BWDIF may be unnecessary.${NC}" ;;
+        *) echo -e "${YE} = = > Field order uncertain; visual inspection recommended.${NC}" ;;
+    esac
+    if (( RESCUE_RECOMMENDED == 1 )); then
+        echo -e "${YE} = = > Recommended entry: LEVEL 1 / REMUX — least invasive attempt.${NC}"
+    else
+        echo -e "${YE} = = > Recommended entry: LEVEL 2 / DECODE — sample decode did not pass.${NC}"
+    fi
+    echo -e "${WHITE}     Advisory only; the sample cannot identify every defect or determine visual quality.${NC}"
+}
+
+# Local worker supervision: the attempt subshell owns this exact child PID.
+# No shared progress counters or unowned workers; logs remain plain text.
+rescue_run_logged() {
+    local label="$1" log="$2" progress="$3" rc=0 started=$SECONDS
+    shift 3
+    echo -e "${CYAN} = = > $label${NC}"
+    "$@" </dev/null >"$progress" 2>"$log" &
+    rescue_worker=$!
+    while kill -0 "$rescue_worker" 2>/dev/null; do
+        printf '\r\033[2K%b = = > %s ... %ss%b' "$YE" "$label" "$((SECONDS-started))" "$NC" >&2
+        sleep 0.25
+    done
+    wait "$rescue_worker" || rc=$?
+    rescue_worker=""
+    printf '\r\033[2K\n' >&2
+    return "$rc"
+}
+
+rescue_truth_full_decode() (
+    local work rescue_worker="" rc=0
+    work="$(mktemp -d)" || return 1
+    trap 'if [[ -n "$rescue_worker" ]]; then kill -TERM "$rescue_worker" 2>/dev/null || :; wait "$rescue_worker" 2>/dev/null || :; fi; rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    rescue_run_logged "Read-only full video/audio decode" "$work/log" "$work/progress" \
+        ffmpeg -nostdin -hide_banner -nostats -loglevel warning -xerror -err_detect explode -i "$1" \
+        -map '0:V?' -map '0:a?' -progress pipe:1 -f null - || rc=$?
+    if [[ -s "$work/log" ]]; then
+        while IFS= read -r row; do printf '%b     %s%b\n' "$WHITE" "$row" "$NC"; done < <(head -30 "$work/log")
+    fi
+    if ((rc == 0)) && rescue_decode_has_frames "$work/progress"; then
+        if [[ -s "$work/log" ]]; then echo -e "${YE} = = > FULL DECODE COMPLETED WITH WARNINGS.${NC}"; else echo -e "${GR} = = > FULL DECODE PASS.${NC}"; fi
+    else
+        echo -e "${REB} = = > FULL DECODE FAILED OR NO VIDEO FRAMES.${NC}"
+        return 1
+    fi
+)
+
+# Keep old destinations, including broken symlinks. Final hard link is no-clobber.
+rescue_available_name() {
+    local dest="$1" n=0 stem="${1%.mkv}"
+    while [[ -e "$dest" || -L "$dest" ]]; do
+        n=$((n+1)); dest="${stem}_${n}.mkv"
+    done
+    printf '%s\n' "$dest"
+}
+
+# Return 0=verified, 2=warnings, 3=partial/uncertain coverage, 1=failed.
+# All output candidates are generated from the original. Failed candidates are
+# retained only in the attempt evidence directory, never as ordinary outputs.
+avi_rescue_attempt() (
+    local src="$1" profile="$2" out="$3" start="${4:-}" dur="${5:-}"
+    local work="" evidence="" candidate rescue_worker="" rc=0 verdict=0
+    local source_summary="" output_summary="" sf=N/A sd=N/A sv=0 sa=0 ss=0 st=0
+    local of od ov oa os ot expected=N/A elapsed_start=$SECONDS row line data_rows=""
+    local -a trim_args=() encode_args=() input_args=(-fflags +genpts+discardcorrupt -err_detect ignore_err)
+    [[ -f "$src" ]] || { echo -e "${REB} = = > Source Missing.${NC}"; return 1; }
+    [[ ! -e "$out" && ! -L "$out" ]] || { echo -e "${REB} = = > Destination occupied; refusing overwrite.${NC}"; return 1; }
+    case "$profile" in
+        REMUX) encode_args=(-c copy) ;;
+        DECODE) encode_args=(-c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -c:a copy -c:s copy -c:t copy) ;;
+        BWDIF) encode_args=(-vf 'bwdif,format=yuv420p' -c:v libx264 -preset slow -crf 20 -c:a copy -c:s copy -c:t copy) ;;
+        DENOISE) encode_args=(-vf 'hqdn3d=1.5:1.5:6:6,format=yuv420p' -c:v libx264 -preset slow -crf 20 -c:a copy -c:s copy -c:t copy) ;;
+        LASTCHANCE) encode_args=(-vf 'bwdif,hqdn3d=1.5:1.5:6:6,format=yuv420p' -c:v libx264 -preset slow -crf 18 -g 24 -keyint_min 24 -sc_threshold 0 -c:a copy -c:s copy -c:t copy) ;;
+        *) return 1 ;;
+    esac
+    [[ -z "$start" ]] || trim_args+=(-ss "$start")
+    [[ -z "$dur" ]] || trim_args+=(-t "$dur")
+    mkdir -p "${OEM_ROOT:-OEM}/RESCUE" || return 1
+    evidence="$(mktemp -d "${OEM_ROOT:-OEM}/RESCUE/attempt_${profile}_XXXXXX")" || return 1
+    work="$(mktemp -d -- "$(dirname -- "$out")/.factory_rescue.XXXXXX")" || return 1
+    candidate="$work/candidate.mkv"
+    trap 'if [[ -n "$rescue_worker" ]]; then kill -TERM "$rescue_worker" 2>/dev/null || :; wait "$rescue_worker" 2>/dev/null || :; fi; rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    printf 'source=%s\nprofile=%s\noutput=%s\nstart=%s\nlength=%s\n' "$src" "$profile" "$out" "$start" "$dur" > "$evidence/attempt.txt"
+    echo -e "${CYAN} = = > Rescue Profile:${NC} ${YE}$(avi_rescue_profile_label "$profile")${NC}"
+    factory_filename_line "${CYAN} = = > Original:${NC} " "$src"
+    factory_filename_line "${CYAN} = = > Proposed Output:${NC} " "$out"
+    factory_notice_mkv_data_exclusion "$src"
+    if source_summary="$(media_probe_summary "$src")"; then
+        IFS='|' read -r sf sd sv sa ss st <<< "$source_summary"
+    fi
+    rescue_run_logged "Rescue $profile" "$evidence/encode.log" "$evidence/encode.progress" \
+        ffmpeg -nostdin -n -hide_banner -nostats -loglevel warning "${input_args[@]}" \
+        "${trim_args[@]}" -i "$src" -map '0:v?' -map '0:a?' -map '0:s?' -map '0:t?' \
+        "${encode_args[@]}" -progress pipe:1 "$candidate" || rc=$?
+    if ((rc == 130 || rc == 143 || rc == 255)); then return "$rc"; fi
+    if ((rc != 0)) || ! output_summary="$(media_probe_summary "$candidate")"; then
+        echo -e "${REB} = = > Encoding or container inspection FAILED (exit $rc).${NC}"
+        verdict=1
+    else
+        IFS='|' read -r of od ov oa os ot <<< "$output_summary"
+        if [[ "$of" != matroska || "$od" == N/A ]] || (( ov < 1 )); then
+            echo -e "${REB} = = > Container/video validation FAILED.${NC}"; verdict=1
+        else
+            echo -e "${GR} = = > Matroska / video inventory PASS.${NC}"
+            rc=0
+            rescue_run_logged "Full output video/audio decode verification" "$evidence/decode.log" "$evidence/decode.progress" \
+                ffmpeg -nostdin -hide_banner -nostats -loglevel warning -xerror -err_detect explode -i "$candidate" \
+                -map '0:V?' -map '0:a?' -progress pipe:1 -f null - || rc=$?
+            if ((rc == 130 || rc == 143 || rc == 255)); then return "$rc"; fi
+            if ((rc != 0)) || ! rescue_decode_has_frames "$evidence/decode.progress"; then
+                echo -e "${REB} = = > Full output decode FAILED or produced no video frames.${NC}"; verdict=1
+            else
+                echo -e "${GR} = = > Full output video/audio decode PASS.${NC}"
+                if [[ -s "$evidence/encode.log" || -s "$evidence/decode.log" ]]; then verdict=2; fi
+                data_rows="$(ffprobe -v error -select_streams d -show_entries stream=index -of csv=p=0 -- "$src" 2>/dev/null)" || data_rows=""
+                if [[ -n "$data_rows" ]]; then verdict=3; echo -e "${YE} = = > Source data streams intentionally excluded by existing MKV policy.${NC}"; fi
+                printf '%b = = > Source / Output V/A/S/T: %s / %s%b\n' "$WHITE" "$sv/$sa/$ss/$st" "$ov/$oa/$os/$ot" "$NC"
+                if [[ -z "$source_summary" ]] || (( ov != sv || oa != sa || os != ss || ot != st )); then
+                    echo -e "${YE} = = > Stream inventory differs or source inventory unknown; review required.${NC}"; verdict=3
+                fi
+                if [[ "$sd" != N/A ]]; then
+                    expected="$(LC_ALL=C awk -v s="$sd" -v a="${start:-0}" -v d="${dur:-0}" 'BEGIN{r=s-a;if(d>0&&d<r)r=d;if(r>0)printf "%.6f",r;else print "N/A"}')"
+                fi
+                printf '%b = = > Expected / output duration: %s / %s seconds%b\n' "$WHITE" "$expected" "$od" "$NC"
+                if [[ "$expected" == N/A ]] || ! LC_ALL=C awk -v a="$od" -v b="$expected" 'BEGIN{d=a-b;if(d<0)d=-d;t=b*0.02;if(t<0.25)t=0.25;if(t>2)t=2;exit !(b>0&&d<=t)}'; then
+                    echo -e "${YE} = = > Duration coverage differs or cannot be established; review required.${NC}"; verdict=3
+                fi
+                if [[ -n "$dur" && "$profile" == REMUX && -n "$start" && "$start" != 0 ]]; then
+                    echo -e "${YE} = = > Stream-copy sample may start at a nearby keyframe; verify interval visually.${NC}"
+                    ((verdict != 0)) || verdict=2
+                fi
+            fi
+        fi
+    fi
+    if ((verdict != 1)); then
+        if ! ln -T -- "$candidate" "$out"; then
+            echo -e "${REB} = = > No-clobber publication FAILED; candidate retained for review.${NC}"; verdict=1
+        fi
+    fi
+    if ((verdict == 1)) && [[ -s "$candidate" ]]; then
+        if mv -- "$candidate" "$evidence/FAILED_candidate.mkv"; then
+            factory_filename_line "${YE} = = > Unverified candidate (NOT a successful recovery):${NC} " "$evidence/FAILED_candidate.mkv"
+        else
+            echo -e "${REB} = = > Could not retain failed candidate.${NC}"
+        fi
+    fi
+    printf 'source_summary=%s\noutput_summary=%s\nstatus=%s\nelapsed=%s\n' "$source_summary" "$output_summary" "$verdict" "$((SECONDS-elapsed_start))" >> "$evidence/attempt.txt"
+    case "$verdict" in
+        0) echo -e "${GR} = = > RECOVERED — Technical Verification PASS.${NC}" ;;
+        2) echo -e "${YE} = = > RECOVERED WITH WARNINGS — Review Recommended.${NC}" ;;
+        3) echo -e "${YE} = = > PARTIAL / UNCERTAIN RECOVERY — Operator Review Required.${NC}" ;;
+        *) echo -e "${REB} = = > RECOVERY FAILED.${NC}" ;;
+    esac
+    if ((verdict != 1)); then factory_filename_line "${CYAN} = = > Review File:${NC} " "$out"; fi
+    if ((verdict != 0)); then
+        for row in "$evidence/encode.log" "$evidence/decode.log"; do
+            if [[ -s "$row" ]]; then
+                printf '%b = = > %s excerpt:%b\n' "$CYAN" "${row##*/}" "$NC"
+                while IFS= read -r line; do printf '%b     %s%b\n' "$WHITE" "$line" "$NC"; done < <(head -8 "$row")
+            fi
+        done
+    fi
+    printf '%b = = > Evidence: %s (%ss)%b\n' "$WHITE" "$evidence" "$((SECONDS-elapsed_start))" "$NC"
+    echo -e "${WHITE}     Original preserved. Technical verification does not certify visual quality or synchronization.${NC}"
+    return "$verdict"
+)
+
 avi_rescue_run_profile() {
-	local src="$1"
-	local profile="$2"
-	local out="$3"
-	local start="${4:-}"
-	local dur="${5:-}"
-	local -a trim_args=()
-	local rescue_status=0
-
-	[[ -f "$src" ]] || {
-		echo -e "${REB} = = > Source Missing:${NC} ${YELLOW}$src${NC}"
-		return 1
-	}
-
-	rm -f -- "$out"
-
-	if [[ -n "$start" ]]; then
-		trim_args+=(-ss "$start")
-	fi
-
-	if [[ -n "$dur" ]]; then
-		trim_args+=(-t "$dur")
-	fi
-
-	echo
-	echo -e "${CYAN} = = > Rescue Profile:${NC} ${YELLOW}$(avi_rescue_profile_label "$profile")${NC}"
-	factory_filename_line "${CYAN} = = > Source:${NC} " "$src"
-	factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
-	echo
-
-	factory_notice_mkv_data_exclusion "$src"
-	case "$profile" in
-		REMUX)
-			run_with_progress "Rescue REMUX: $(basename "$src")" \
-				ffmpeg -nostdin -y -hide_banner -nostats -loglevel error \
-					-fflags +genpts+discardcorrupt \
-					-err_detect ignore_err \
-					"${trim_args[@]}" \
-					-i "$src" \
-					-map '0:v?' -map '0:a?' -map '0:s?' -map '0:t?' \
-					-c copy \
-					"$out" || rescue_status=$?
-			;;
-
-		DECODE)
-			run_with_progress "Rescue DECODE: $(basename "$src")" \
-				ffmpeg -nostdin -y -hide_banner -nostats -loglevel error \
-					-fflags +genpts+discardcorrupt \
-					-err_detect ignore_err \
-					"${trim_args[@]}" \
-					-i "$src" \
-					-map '0:v?' -map '0:a?' -map '0:s?' -map '0:t?' \
-					-c:t copy -c:v libx264 -preset slow -crf 20 \
-					-pix_fmt yuv420p \
-					-c:a copy \
-					-c:s copy \
-					"$out" || rescue_status=$?
-			;;
-
-		BWDIF)
-			run_with_progress "Rescue BWDIF: $(basename "$src")" \
-				ffmpeg -nostdin -y -hide_banner -nostats -loglevel error \
-					-fflags +genpts+discardcorrupt \
-					-err_detect ignore_err \
-					"${trim_args[@]}" \
-					-i "$src" \
-					-map '0:v?' -map '0:a?' -map '0:s?' -map '0:t?' \
-					-vf "bwdif,format=yuv420p" \
-					-c:t copy -c:v libx264 -preset slow -crf 20 \
-					-c:a copy \
-					-c:s copy \
-					"$out" || rescue_status=$?
-			;;
-
-		DENOISE)
-			run_with_progress "Rescue DENOISE: $(basename "$src")" \
-				ffmpeg -nostdin -y -hide_banner -nostats -loglevel error \
-					-fflags +genpts+discardcorrupt \
-					-err_detect ignore_err \
-					"${trim_args[@]}" \
-					-i "$src" \
-					-map '0:v?' -map '0:a?' -map '0:s?' -map '0:t?' \
-					-vf "hqdn3d=1.5:1.5:6:6,format=yuv420p" \
-					-c:t copy -c:v libx264 -preset slow -crf 20 \
-					-c:a copy \
-					-c:s copy \
-					"$out" || rescue_status=$?
-			;;
-
-		LASTCHANCE)
-			run_with_progress "Rescue LASTCHANCE: $(basename "$src")" \
-				ffmpeg -nostdin -y -hide_banner -nostats -loglevel error \
-					-fflags +genpts+discardcorrupt \
-					-err_detect ignore_err \
-					"${trim_args[@]}" \
-					-i "$src" \
-					-map '0:v?' -map '0:a?' -map '0:s?' -map '0:t?' \
-					-vf "bwdif,hqdn3d=1.5:1.5:6:6,format=yuv420p" \
-					-c:t copy -c:v libx264 -preset slow -crf 18 \
-					-g 24 -keyint_min 24 -sc_threshold 0 \
-					-c:a copy \
-					-c:s copy \
-					"$out" || rescue_status=$?
-			;;
-
-		*)
-			echo -e "${REB} = = > Unknown Rescue Profile:${NC} ${YELLOW}$profile${NC}"
-			return 1
-			;;
-	esac
-
-	if (( rescue_status == 0 )) && is_valid_video_file "$out" && media_is_matroska "$out"; then
-		echo -e "${GR} = = > Rescue Output Created:${NC} ${GREEN}$out${NC}"
-
-		if [[ "${PILOT_MODE:-0}" == "1" ]]; then
-			pilot_register_output "$out" "RESCUE_${profile}"
-		fi
-
-		return 0
-	fi
-
-	rm -f -- "$out"
-	echo -e "${REB} = = > Rescue Failed:${NC} ${YELLOW}$src${NC}"
-	return 1
+    avi_rescue_attempt "$@"
 }
 
 avi_rescue_pick_one_source() {
@@ -7321,7 +7427,7 @@ avi_rescue_pick_profile() {
 	echo -e "${YELLOW}     3) BWDIF      - Deinterlace / Field Rescue${NC}"
 	echo -e "${YELLOW}     4) DENOISE    - Mild Noise Cleanup Rebuild${NC}"
 	echo -e "${YELLOW}     5) LASTCHANCE - Heavy Combo Recovery${NC}"
-	echo -e "${YE} = = 2 Thru 5 ==== Are ==== SmartCut Friendly Rescue Options${NC}"
+	echo -e "${YE} = = > Levels 2–5 rebuild H.264; SmartCut compatibility is not guaranteed.${NC}"
 	echo
 	echo -e "${YELLOW}     0.) Return${NC}"
 	echo
@@ -7348,6 +7454,74 @@ avi_rescue_pick_profile() {
 
 	printf -v "$__var_name" '%s' "$selected_profile"
 	return 0
+}
+
+# Operator-controlled cascade, always restart from the original source.
+run_avi_rescue_cascade() {
+    local src profile out level choice rc next next_choice
+    local -a profiles=(REMUX DECODE BWDIF DENOISE LASTCHANCE)
+    local RESCUE_RECOMMENDED=1 RESCUE_FIELD=unknown
+    if ! avi_rescue_pick_one_source src; then pause; return 0; fi
+    rescue_initial_diagnosis "$src"
+    echo -e "${CYAN} = = > SELECT CASCADE ENTRY POINT${NC}"
+    echo -e "${YELLOW}     1) REMUX      - Lossless container / timestamp rebuild${NC}"
+    echo -e "${YELLOW}     2) DECODE     - Reconstruct recoverable video frames${NC}"
+    echo -e "${YELLOW}     3) BWDIF      - Deinterlace and rebuild${NC}"
+    echo -e "${YELLOW}     4) DENOISE    - Noise reduction and rebuild${NC}"
+    echo -e "${YELLOW}     5) LASTCHANCE - Combined deinterlace / denoise / fixed GOP${NC}"
+    echo -e "${YELLOW}     6) Begin At Recommended Level ($RESCUE_RECOMMENDED)${NC}"
+    echo -e "${YELLOW}     0) Return${NC}"
+    prompt_menu_choice " = = > Select Entry [1-6 | 0=return]: " choice
+    case "$choice" in
+        1|2|3|4|5) level="$choice" ;;
+        6) level="$RESCUE_RECOMMENDED" ;;
+        *) return 0 ;;
+    esac
+    while ((level <= 5)); do
+        profile="${profiles[level-1]}"
+        out="$(avi_rescue_output_name "$src" "$profile" 0)"
+        echo -e "${CYAN} = = > LEVEL $level / $profile — $(avi_rescue_profile_label "$profile")${NC}"
+        printf '%b     %s%b\n' "$WHITE" "$(avi_rescue_profile_explanation "$profile")" "$NC"
+        if [[ "$profile" == BWDIF || "$profile" == LASTCHANCE ]] && [[ "$RESCUE_FIELD" == progressive ]]; then
+            echo -e "${YE} = = > Progressive metadata: this profile deinterlaces and may be unnecessary.${NC}"
+        fi
+        echo -e "${WHITE}     Each level starts with the original; existing candidates are preserved.${NC}"
+        if ! ask_yes_no " = = > Attempt This Level? (y/n or 1/2): "; then
+            if ((level==5)); then return 0; fi
+            if ask_yes_no " = = > Skip To Next Level? (y/n or 1/2): "; then level=$((level+1)); continue; else return 0; fi
+        fi
+        rc=0; avi_rescue_run_profile "$src" "$profile" "$out" || rc=$?
+        case "$rc" in
+            0) echo -e "${GR} = = > LEVEL $level PASSED TECHNICAL VERIFICATION. Review output before acceptance.${NC}" ;;
+            2|3) echo -e "${YE} = = > LEVEL $level NEEDS REVIEW. A decodable candidate was retained.${NC}" ;;
+            130|143|255) echo -e "${YE} = = > Rescue interrupted; stopping cascade.${NC}"; return 0 ;;
+            *) echo -e "${REB} = = > LEVEL $level FAILED. See attempt evidence above.${NC}" ;;
+        esac
+        if ((level==5)); then
+            echo -e "${CYAN} = = > Final cascade level reached. Original and prior candidates remain available.${NC}"
+            pause; return 0
+        fi
+        next=$((level+1))
+        echo -e "${CYAN} = = > NEXT LEVEL $next — ${profiles[next-1]}${NC}"
+        echo -e "${WHITE}     $(avi_rescue_profile_explanation "${profiles[next-1]}")${NC}"
+        if [[ "${profiles[next-1]}" == BWDIF && "$RESCUE_FIELD" == progressive ]]; then
+            echo -e "${YE} = = > BWDIF not recommended by progressive metadata; operator may bypass it.${NC}"
+        fi
+        echo -e "${YELLOW}     1) Continue To Next Level${NC}"
+        echo -e "${YELLOW}     2) Choose Another Higher Level${NC}"
+        echo -e "${YELLOW}     0) Stop / Keep Existing Results${NC}"
+        prompt_menu_choice " = = > Continue Cascade [1-2 | 0=stop]: " next_choice
+        case "$next_choice" in
+            1) level="$next" ;;
+            2) if ! avi_rescue_pick_profile profile; then return 0; fi
+               for choice in 1 2 3 4 5; do
+                   if [[ "${profiles[choice-1]}" == "$profile" ]]; then break; fi
+               done
+               if ((choice <= level)); then echo -e "${YE} = = > Selected level is not higher; stopping cascade.${NC}"; return 0; fi
+               level="$choice" ;;
+            *) return 0 ;;
+        esac
+    done
 }
 
 run_avi_rescue_one_file_full() {
@@ -7383,7 +7557,8 @@ run_avi_rescue_one_file_full() {
 
 run_avi_rescue_pilot_samples() {
 	local src start dur
-	local profile out
+	local profile out rc passed=0 review=0 failed=0 signature idx
+    local -a created=() signatures=()
 	local -a profiles=(REMUX DECODE BWDIF DENOISE LASTCHANCE)
 
 	if ! avi_rescue_pick_one_source src; then
@@ -7418,33 +7593,50 @@ run_avi_rescue_pilot_samples() {
 		return 0
 	fi
 
-	PILOT_MODE=1
-	pilot_begin_session "RESCUE"
-	pilot_register_restore_point "$src" "RESCUE_PILOT_SOURCE"
+	# No source mutation or generic pilot rollback. Each attempt keeps its own evidence.
 
 	for profile in "${profiles[@]}"; do
 		out="$(avi_rescue_output_name "$src" "$profile" 1)"
-		avi_rescue_run_profile "$src" "$profile" "$out" "$start" "$dur" || true
+        rc=0; avi_rescue_run_profile "$src" "$profile" "$out" "$start" "$dur" || rc=$?
+        case "$rc" in
+            0) passed=$((passed+1)); ;;
+            2|3) review=$((review+1)); ;;
+            130|143|255) echo -e "${YE} = = > Pilot interrupted; retaining completed samples.${NC}"; return 0 ;;
+            *) failed=$((failed+1)); ;;
+        esac
+        if [[ "$rc" == 0 || "$rc" == 2 || "$rc" == 3 ]]; then
+            if signature="$(stat -c '%d:%i:%s:%Y' -- "$out")"; then
+                created+=("$out"); signatures+=("$signature")
+            fi
+        fi
 	done
 
 	echo
-	echo -e "${GR} = = > Rescue Pilot Samples Complete.${NC}"
+	echo -e "${CYAN} = = > Rescue Pilot Samples Complete.${NC}"
+    echo -e "${GR}     Passed: $passed${NC} ${YE}Review: $review${NC} ${REB}Failed: $failed${NC}"
 	echo -e "${CYAN} = = > Review PILOT_RESCUE_* files in your player.${NC}"
 	echo
 
-	if ask_yes_no " = = > Keep Pilot Samples For Review? (y/n or 1/2): "; then
-		pilot_commit_session
-	else
-		pilot_redo_session
-	fi
+    if ask_yes_no " = = > Keep Pilot Samples For Review? (y/n or 1/2): "; then
+        echo -e "${GR} = = > Current Pilot Samples Kept.${NC}"
+    else
+        for idx in "${!created[@]}"; do
+            out="${created[idx]}"
+            if [[ -f "$out" && ! -L "$out" ]] && signature="$(stat -c '%d:%i:%s:%Y' -- "$out")" && [[ "$signature" == "${signatures[idx]}" ]]; then
+                if rm -- "$out"; then factory_filename_line "${CYAN} = = > Removed Current Sample:${NC} " "$out"; fi
+            else
+                factory_filename_line "${YE} = = > Changed Or Missing Sample; Skipped:${NC} " "$out"
+            fi
+        done
+        echo -e "${WHITE} = = > Older samples, originals, and attempt evidence remain untouched.${NC}"
+    fi
 
-	PILOT_MODE=0
 	pause
 }
 
 run_avi_rescue_batch_same_profile() {
 	local -a targets=()
-	local profile total current file out
+	local profile total current file out rc status started batch_start passed=0 review=0 failed=0
 	local rescue_run_dir
 
 	avi_rescue_collect_sources targets
@@ -7480,8 +7672,10 @@ run_avi_rescue_batch_same_profile() {
 		return 0
 	fi
 
-	rescue_run_dir="OEM/RESCUE/run_$(date '+%Y%m%d_%H%M%S')"
-	mkdir -p "$rescue_run_dir"
+	mkdir -p "${OEM_ROOT:-OEM}/RESCUE" || return 1
+    rescue_run_dir="$(mktemp -d "${OEM_ROOT:-OEM}/RESCUE/run_$(date '+%Y%m%d_%H%M%S')_XXXXXX")" || return 1
+    printf '%s\n' 'time,source,profile,output,status,elapsed_seconds' > "$rescue_run_dir/avi_rescue_history.csv"
+    batch_start=$SECONDS
 
 	total="${#targets[@]}"
 	current=0
@@ -7493,25 +7687,28 @@ run_avi_rescue_batch_same_profile() {
 		echo
 		factory_filename_line "${CYAN}[${current} / ${total}] RESCUE TARGET:${NC} " "$file"
 
-		if avi_rescue_run_profile "$file" "$profile" "$out"; then
-			printf '%s,%s,%s,%s,%s\n' \
-				"$(csv_escape "$(date '+%Y-%m-%d_%H%M%S')")" \
-				"$(csv_escape "$file")" \
-				"$(csv_escape "$profile")" \
-				"$(csv_escape "$out")" \
-				"$(csv_escape "OK")" >> "$rescue_run_dir/avi_rescue_history.csv"
-		else
-			printf '%s,%s,%s,%s,%s\n' \
-				"$(csv_escape "$(date '+%Y-%m-%d_%H%M%S')")" \
-				"$(csv_escape "$file")" \
-				"$(csv_escape "$profile")" \
-				"$(csv_escape "$out")" \
-				"$(csv_escape "FAILED")" >> "$rescue_run_dir/avi_rescue_history.csv"
-		fi
+        started=$SECONDS; rc=0
+        avi_rescue_run_profile "$file" "$profile" "$out" || rc=$?
+        case "$rc" in
+            0) status=PASS; passed=$((passed+1)) ;;
+            2) status=WARNINGS; review=$((review+1)) ;;
+            3) status=PARTIAL_OR_UNCERTAIN; review=$((review+1)) ;;
+            130|143|255) status=INTERRUPTED ;;
+            *) status=FAILED; failed=$((failed+1)) ;;
+        esac
+        printf '%s,%s,%s,%s,%s,%s\n' \
+            "$(csv_escape "$(date '+%Y-%m-%d_%H%M%S')")" \
+            "$(csv_escape "$file")" "$(csv_escape "$profile")" "$(csv_escape "$out")" \
+            "$(csv_escape "$status")" "$((SECONDS-started))" >> "$rescue_run_dir/avi_rescue_history.csv"
+        if [[ "$status" == INTERRUPTED ]]; then break; fi
+        if ((current>=3 && current<total)); then
+            echo -e "${YE} = = > Estimated remaining time: $(( (SECONDS-batch_start)*(total-current)/current )) seconds.${NC}"
+        fi
 	done
 
 	echo
-	echo -e "${GR} = = > Batch Rescue Pass Complete.${NC}"
+	echo -e "${CYAN} = = > Batch Rescue Attempts Complete.${NC}"
+    echo -e "${GR}     Passed: $passed${NC} ${YE}Review: $review${NC} ${REB}Failed: $failed${NC}"
 	echo -e "${CYAN} = = > Run Ledger:${NC} ${YELLOW}$rescue_run_dir/avi_rescue_history.csv${NC}"
 	echo
 	pause
@@ -7557,11 +7754,12 @@ run_avi_rescue_menu() {
 		echo -e "${YELLOW}     2) Pilot Samples — One File / All Profiles${NC}"
 		echo -e "${YELLOW}     3) Batch Rescue — Same Profile On Picked Files${NC}"
 		echo -e "${YELLOW}     4) Video Truth Probe${NC}"
+        echo -e "${YELLOW}     5) Guided Rescue Cascade — Diagnose / Recommend / Escalate${NC}"
 		echo
 		echo -e "${YELLOW}     0.) Return${NC}"
 		echo
 
-		prompt_menu_choice " = = > Select Rescue Option [1-4 | 0.=return]: " choice
+		prompt_menu_choice " = = > Select Rescue Option [1-5 | 0.=return]: " choice
 
 		if is_exit_token "$choice"; then
 			return 0
@@ -7572,6 +7770,7 @@ run_avi_rescue_menu() {
 			2) run_avi_rescue_pilot_samples ;;
 			3) run_avi_rescue_batch_same_profile ;;
 			4) run_video_truth_probe_menu ;;
+            5) run_avi_rescue_cascade ;;
 			*)
 				echo -e "${REB} = = > Invalid Rescue Selection.${NC}"
 				pause
@@ -13529,6 +13728,36 @@ smc_offer_startup_registration() {
     done
 }
 
+# SMC 2.4.6 operator-verified Linux record location. Metadata only:
+# presence and mtime do not establish activation, validity, tier or expiry.
+# Do not read the credential, invoke SMC, or gate any Factory operation.
+smc_print_license_record_report() {
+    local record="${HOME:-}/.local/share/smart-media-cutter/.license_key"
+    local modified
+
+    if [[ -z "${HOME:-}" ]]; then
+        printf '%s = = > SMC License Record :%s %sNOT CHECKED (HOME unset)%s\n' "$CY" "$NC" "$YE" "$NC"
+    elif [[ -f "$record" && -s "$record" ]]; then
+        printf '%s = = > SMC License Record :%s %sPRESENT%s %s(VALIDITY NOT VERIFIED)%s\n' "$CY" "$NC" "$GR" "$NC" "$YE" "$NC"
+        if modified="$(LC_ALL=C stat -L -c '%y' -- "$record" 2>/dev/null)"; then
+            # Remove fractional seconds but retain the local UTC offset.
+            if [[ "$modified" =~ ^([0-9-]+[[:space:]][0-9:]+)\.[0-9]+([[:space:]][+-][0-9]+)$ ]]; then
+                modified="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+            fi
+            printf '%s = = > License Last Updated:%s %s%s%s\n' "$CY" "$NC" "$BW" "$modified" "$NC"
+        else
+            printf '%s = = > License Last Updated:%s %sNOT AVAILABLE%s\n' "$CY" "$NC" "$YE" "$NC"
+        fi
+    elif [[ -f "$record" ]]; then
+        printf '%s = = > SMC License Record :%s %sEMPTY (VALIDITY NOT VERIFIED)%s\n' "$CY" "$NC" "$YE" "$NC"
+    elif [[ -e "$record" || -L "$record" ]]; then
+        printf '%s = = > SMC License Record :%s %sNOT A USABLE RECORD (VALIDITY NOT VERIFIED)%s\n' "$CY" "$NC" "$YE" "$NC"
+    else
+        printf '%s = = > SMC License Record :%s %sNOT FOUND AT DEFAULT PATH (VALIDITY NOT VERIFIED)%s\n' "$CY" "$NC" "$YE" "$NC"
+    fi
+    return 0
+}
+
 smc_print_engine_report() {
     local binary index=0 selected=""
     smc_collect_candidates
@@ -13549,6 +13778,7 @@ smc_print_engine_report() {
         echo -e "${CY} = = > CLI Flags:${NC} ${YELLOW}${SMC_PROBE_HELP_FLAGS[$binary]}${NC}"
         echo -e "${CY} = = > Probes   :${NC} ${YELLOW}${SMC_PROBE_NOTES[$binary]}${NC}"
     done
+    smc_print_license_record_report
 }
 
     # ============================================================
@@ -13772,7 +14002,8 @@ run_startup_dependency_checks  # - This is the actual trigger. first trigger of 
 clear
 echo
 echo
-echo -e "${CYAN}   = = >                     THE UNIVERSAL VIDEO SANITIZER & TRIMMER & META TITLE FIXER${NC}"
+echo -e "${RED}                          = = >${NC}${WHITE} The_Factory${NC}${CYAN} < = = ${NC}"
+echo -e "${CYAN}   = = >   THE UNIVERSAL VIDEO SANITIZER & TRIMMER & META TITLE FIXER${NC}"
 echo -e "${CYAN}   = = >   Systematically Prepare, Process, Purify, Prune, Polish, Rehabilitate, ${NC}"
 echo -e "${CYAN}   = = >   Reconstitute And Otherwise Administratively Correct Seasonal & Episodic Videos.${NC}"
 echo -e "${CYAN}   = = >   Remove Unsightly Tips, Unnecessary Tails, Repetitious Introductions, Superfluous Credits,${NC}"
@@ -13782,25 +14013,15 @@ echo -e "${CYAN}   = = >   And Generally Impose A Much-Needed Sense Of Disciplin
 echo -e "${CYAN}   = = >   All Accomplished Through The Judicious Application Of Excessive Automation, Gratuitous Computational Sophistication,${NC}"
 echo -e "${CYAN}   = = >   And An Entirely Disproportionate Amount Of Scripting And Back Of The Napkin Engineering.${NC}"
 echo -e "${CYAN}   = = >   It May Also Be The Cause Of Erectile Dysfunction, Scabies, And Likely Scurvy.${NC}"
-echo -e "${CYAN}   = = >   ${NC}"
-echo -e "${CYAN}   = = >   Allow me to play doubles advocate here for a moment and for all intensive purposes,${NC}"
-echo -e "${CYAN}   = = >   In an age where false morals are a diamond dozen, true virtues are a blessing in the skies.${NC}"
-echo -e "${CYAN}   = = >   We often put our false morality on a petal stool like a bunch of pre-Madonnas.${NC}"
-echo -e "${CYAN}   = = >   But you all seem to be taking something very valuable for granite. So I ask you to mustard up all the strength you can,${NC}"
-echo -e "${CYAN}   = = >   Because it is a doggy dog world out there and it seems like you have a huge ship on your shoulder.${NC}"
-echo -e "${CYAN}   = = >   In your argument you seem to throw everything in but the kids Nsync,${NC}" 
-echo -e "${CYAN}   = = >   and even though you are having a feel day with this I am here to bring you back into reality.${NC}"
-echo -e "${CYAN}   = = >   I have a sick sense when it comes to these types of things.${NC}"
-echo -e "${CYAN}   = = >   It is almost spooky, because I cannot turn a blonde eye to these glaring flaws in your rhetoric.${NC}"
-echo -e "${CYAN}   = = >   I have zero taller ants when it comes to these things.${NC}"
-echo -e "${CYAN}   = = >   Make my words, when you get down to brass stacks it doesn't take rocket appliances to get two birds stoned at once.${NC}"
-echo -e "${CYAN}   = = >   It's clear who makes the pants in this relationship,${NC}"
-echo -e "${CYAN}   = = >   and sometimes you just have to swallow your prize and accept the facts.${NC}"
-echo -e "${CYAN}   = = >   You might have to come to this conclusion through denial and error${NC}"
-echo -e "${CYAN}   = = >   but I swear on my mother's mating name that when you put the petal to the medal,${NC}"
-echo -e "${CYAN}   = = >   You will pass with flying carpets like it's a peach of cake.${NC}"
-echo -e "${CYAN}   = = >   ${NC}"
+echo
+echo -e "${CYAN}   = = >   It Will, However, Most Assuredly Devour Vast Quantities Of Your Available Drive Space.${NC}"
+echo -e "${CYAN}   = = >   Owing To Factory's Compulsive Preservation Of Original Files, A Few Ambitious Batch Operations${NC}"
+echo -e "${CYAN}   = = >   May Result In The Complete Exhaustion Of Your Available Storage Capacity.${NC}"
+echo -e "${CYAN}   = = >   Kindly Investigate This Possibility Before Attributing The Resulting Catastrophe To The_Factory.${NC}"
+echo
 echo -e "${CYAN}   = = >   Because Merely Watching Television Was Apparently Not Complicated Enough.----${NC}"
+echo
+echo
 pause
 
 # ============================================================
