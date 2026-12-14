@@ -9,7 +9,10 @@ THE_FACTORY brings intro/outro detection, precision cutting, subtitle and metada
 **Guiding principle:** inspect and validate first. Factory favors separate outputs, pilot reviews, collision checks, and recoverable operations. Some explicitly selected finalize, rename, and archival actions can move or alter files, so review their prompts before accepting.
 
 **Project:** [secarider/The_Factory](https://github.com/secarider/The_Factory)  
+
 **Cutting engine:** [Smart Media Cutter](https://smartmediacutter.com/) ([project source](https://github.com/skeskinen/smartcut))
+
+**Installation help:** [Installation Notes](install_notes.md) — Complete dependency requirements, installation commands, Python fingerprinting dependencies, and Smart Media Cutter setup.
 
 **Emergency help:** [Terminal recovery procedure](terminal_recovery.md) — if Factory appears frozen after processing.
 
@@ -47,6 +50,8 @@ The normal path is **SmartCut-first**. Full-file conversion and keyframe normali
 
 ## Requirements and installation
 
+For comprehensive installation instructions, dependency explanations, and verification procedures, see [Installation Notes](install_notes.md).
+
 THE_FACTORY is a **Bash** application designed for Linux. The following example matches the script's documented setup for **Debian, Ubuntu, and Linux Mint** systems; other distributions require equivalent packages.
 
 ```bash
@@ -77,6 +82,8 @@ Other tools used by particular workflows include `mkvpropedit` (from MKVToolNix)
 ## Smart Media Cutter setup
 
 ![Smart Media Cutter logo](logo_head.png)
+
+For licensing information and developer support, see [Smart Media Cutter — Licensing and Support](LICENSE.SMC.md).
 
 **Smart Media Cutter is a separate application.** It is not installed by the `apt` or `pipx` commands above and may have its own licensing requirements.
 
