@@ -11,6 +11,8 @@ THE_FACTORY brings intro/outro detection, precision cutting, subtitle and metada
 **Project:** [secarider/The_Factory](https://github.com/secarider/The_Factory)  
 **Cutting engine:** [Smart Media Cutter](https://smartmediacutter.com/) ([project source](https://github.com/skeskinen/smartcut))
 
+**Emergency help:** [Terminal recovery procedure](terminal_recovery.md) — if Factory appears frozen after processing.
+
 ## Contents
 
 - [What Factory does](#what-factory-does)
@@ -313,9 +315,13 @@ Scan → Plan → Review → Execute → Undo (when needed)
 
 ### Playlist repair
 
-Playlist repair is **implemented**, not merely proposed. Factory can discover local `.m3u` and `.m3u8` files, build a repair plan, and present a report for review. The execution path preserves touched originals under an `OLD_PLAYLISTS/` backup tree and records an undo map. A dedicated undo path can restore the backed-up playlists.
+Playlist repair is **implemented**, not merely proposed. Factory can fix filenames in so many ways your playlist would never survive,
+
+So, Factory can discover local `.m3u` and `.m3u8` files, build a repair plan, and present a report for review. The execution path preserves touched originals under an `OLD_PLAYLISTS/` backup tree and records an undo map. A dedicated undo path can restore the backed-up playlists.
 
 Playlist repair respects review and safety checks. Ambiguous or changed references may need operator intervention; do not assume every playlist entry can be corrected automatically.
+
+
 
 ## Archival Array
 
