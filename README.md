@@ -92,7 +92,10 @@ An absent AppImage disables SmartCut-dependent operations but does not prevent u
 
 ## Getting started
 
-Place or invoke `factory.sh` from the directory containing the episodes you want to work on. For example:
+Place or invoke `./factory.sh` from the directory containing the episodes you want to work on. For example:
+Many Will Find Within The Displayed Working Folder, A Right Click "Open Terminal From Here", Then Only Need To Invoke `./factory.sh` Once And The Command Stays In Your Scrollback, That Way Many Terminals For Different Working Folders Can Be Managed Without A Lot Of Different "Folders/locations/factory.sh" Cluttering Up The Scrollback Of Your Terminal Commands
+
+Otherwise:
 
 ```bash
 cd '/path/to/Show/Season 03'
