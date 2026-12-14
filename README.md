@@ -395,5 +395,3 @@ THE_FACTORY integrates and orchestrates work built on independent open-source an
 THE_FACTORY is an orchestration script; linked software retains its own license and distribution terms. Smart Media Cutter is separately installed and manages its own licensing.
 
 ---
-
-*Documentation refreshed against the available V245.05 Stage 7 script baseline. A whole-number V246 release is planned but has not been declared released here.*
