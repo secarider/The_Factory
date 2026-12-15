@@ -52,11 +52,9 @@ You can also open the script in a text editor and look for `FACTORY_VERSION` nea
    ./factory.sh
    ```
 
-5. Repeat for any other portable copies of Factory that you use in separate working folders or TOOLBOX locations. Updating one copy does not automatically update the others.
+5. Repeat for any other portable copies of Factory that you use in separate working folders or TOOLBOX locations.
 
-We recommend withdrawing affected copies from active use even if all fingerprinting dependencies are presently installed. The correction is in the Factory script itself; reinstalling fingerprint packages is not a substitute for updating the script.
-
-We apologize for the unnecessary restriction. Graceful degradation and startup with missing optional feature dependencies are now explicit regression-test requirements for future Factory revisions.
+We recommend withdrawing affected copies from active use even if all fingerprinting dependencies are presently installed. The correction is in the Factory script itself
 
 ## Contents
 
