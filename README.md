@@ -37,7 +37,7 @@ A corrected V245.23 copy reports:
 FACTORY_VERSION="V245.23"
 ```
 
-You can also open the script in a text editor and look for `FACTORY_VERSION` near the beginning of the file. If your script has a different filename, use that filename instead of `factory.sh`. The version inside the script is authoritative; renaming the file does not update its contents.
+You can also open the script in a text editor and look for `FACTORY_VERSION` near the beginning of the file. If your script has a different filename, use that filename instead of `factory.sh`. The version inside the script is authoritative.
 
 ### Replace an affected copy
 
