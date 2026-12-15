@@ -14,7 +14,7 @@ Support them here: [Smart Media Cutter](https://smartmediacutter.com/).
 
 ---
 
-**Installation notes aligned with THE_FACTORY V245.21.**
+**Installation notes aligned with THE_FACTORY V245.23 — dependency graceful degradation hotfix.**
 
 These commands are for Debian/Ubuntu/Linux Mint and compatible apt-based distributions. Other Linux distributions require their equivalent packages. The required commands and Python imports are the same.
 
@@ -25,8 +25,9 @@ These commands are for Debian/Ubuntu/Linux Mint and compatible apt-based distrib
 - findmnt is normally provided by util-linux.
 - mkvpropedit is included with mkvtoolnix.
 - Smart Media Cutter (SMC) is Factory's preferred cutting engine. The older pipx SmartCut and PATH fallback are no longer supported.
-- SceneDetect is REQUIRED at startup for the scene-driven intro fingerprint passes.
-- Python 3 and all five fingerprinting modules are REQUIRED at startup, even when using Factory for unrelated operations.
+- Python 3 is a core startup requirement because shared media helpers use its standard library.
+- SceneDetect and the five specialized Python fingerprinting modules are **feature dependencies, not startup requirements**. Missing or unusable modules restrict only dependent operations.
+- Existing CSV-driven cuts, manual trims, FFmpeg joins and other unaffected operations remain available without fingerprinting support, subject to their own dependencies.
 - Smart Media Cutter is required for SMC-driven operations, but its absence does not prevent Factory from starting or performing unrelated operations.
 - Most Factory workflows prefer MKV whenever practical. You Should Too.
 - less is OPTIONAL; note screens can fall back to plain cat behavior.
@@ -36,9 +37,19 @@ These commands are for Debian/Ubuntu/Linux Mint and compatible apt-based distrib
 
 ## Installation
 
+### Core Install (Startup)
+
+For a minimal Factory installation on Debian/Ubuntu/Linux Mint:
+
+```bash
+sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3
+```
+
+The startup check requires `ffmpeg`, `ffprobe`, `bc`, `awk`, `sed`, `grep`, `df` and `python3`. This is not a complete installation for every workflow; install feature tools as needed.
+
 ### Full Install (Recommended)
 
-The old minimal installation is no longer sufficient for the mandatory fingerprint dependency checks. Install the following Linux-side tools and Python support libraries first:
+For all fingerprinting modes, SceneDetect and the additional optional Linux-side tools, install the following packages first:
 
 ```bash
 sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils \
@@ -68,15 +79,19 @@ Do not install SmartCut through pipx. Install the Smart Media Cutter AppImage se
 ### Verify The Installation
 
 ```bash
-command -v ffmpeg ffprobe bc awk sed grep df python3 scenedetect
+command -v ffmpeg ffprobe bc awk sed grep df python3
+# Optional fingerprinting features:
+command -v scenedetect
 python3 -c 'import imagehash, cv2, PIL, scipy, pywt'
 ```
 
 The Python command should complete without an import error. SceneDetect's isolated pipx environment does not supply the Python modules used by Factory itself.
 
-Launch Factory normally. Startup checks the required core commands, the five Python imports and the SceneDetect command. Missing required dependencies stop startup and display installation guidance. Optional tools are reported separately.
+Launch Factory normally. Missing core commands stop startup and display installation guidance. Missing SceneDetect or Python fingerprinting modules do not stop startup.
 
-A successful fingerprint dependency check is shown as `VERIFIED (Python modules + SceneDetect)` on the startup diagnostics page. This verifies availability/importability, not the accuracy of an actual fingerprint match.
+The startup diagnostics show availability of the fingerprint report, scene scout, temporal scout and currently selected IntroFind/OutroFind hash modes. If support is limited, the missing dependencies are identified. Availability checks verify command presence and module importability, not a successful fingerprint match.
+
+To refresh the checks after installing a missing module, use **Utility / Advanced Tools → Probes / Diagnostics → Dependency Status**, or restart Factory. An operation that requires an unavailable feature reports the missing dependency and returns to its menu. Intro templates may still be created or imported; fingerprint generation is deferred until the report dependencies are available. Blackdetect Only remains independent of visual hashing.
 
 ---
 
@@ -155,7 +170,7 @@ Support them here: [Smart Media Cutter](https://smartmediacutter.com/).
 
 Scene analysis utility, normally installed through pipx as `scenedetect[opencv]`.
 
-REQUIRED at startup for the scene-driven intro fingerprint passes (1–4).
+Required for the scene-driven intro fingerprint passes (1–4) and structural episode scouting. Optional at startup. Existing temporal scouting and standalone OutroFind do not require the SceneDetect command.
 
 Used by:
 - Detection workflows
@@ -218,7 +233,7 @@ Required for:
 - Helper scripts
 - Various Factory subsystems
 
-Factory checks that `python3` is available and that each of the following modules can be imported by that same interpreter:
+Factory requires `python3` at startup and checks the following feature modules in that same interpreter without blocking startup:
 
 | Python import | Installation package in the recommended recipe |
 |---|---|
@@ -228,7 +243,18 @@ Factory checks that `python3` is available and that each of the following module
 | `pywt` | `python3-pywt` |
 | `imagehash` | `ImageHash==4.3.2` (Python package) |
 
-These are mandatory fingerprinting dependencies. Installing them only inside a pipx environment is not sufficient. Startup checks importability, not exact package versions; the ImageHash version above is the documented installation recipe.
+These are feature dependencies. Installing them only inside a pipx environment is not sufficient. Startup checks importability, not exact package versions; the ImageHash version above is the documented installation recipe.
+
+| Feature | Required specialized dependencies |
+|---|---|
+| Complete intro fingerprint report | SceneDetect command, `imagehash`, `PIL` |
+| Structural episode scout | SceneDetect command |
+| Temporal visual scout | `imagehash`, `PIL` |
+| xHash dHash / aHash | `imagehash`, `cv2`, `PIL` |
+| xHash pHash / Outro Hash Compare | `imagehash`, `cv2`, `PIL`, `scipy` |
+| xHash wHash | `imagehash`, `cv2`, `PIL`, `pywt` |
+
+All Python imports must actually succeed, including any transitive requirements of the installed packages. A missing module can therefore affect another module's importability. The complete installation remains recommended for unrestricted use. Factory does not silently substitute a different hash mode.
 
 ---
 
