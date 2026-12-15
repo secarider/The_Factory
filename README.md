@@ -9,15 +9,58 @@ THE_FACTORY brings intro/outro detection, precision cutting, subtitle and metada
 **Guiding principle:** inspect and validate first. Factory favors separate outputs, pilot reviews, collision checks, and recoverable operations. Some explicitly selected finalize, rename, and archival actions can move or alter files, so review their prompts before accepting.
 
 **Project:** [secarider/The_Factory](https://github.com/secarider/The_Factory)  
-
 **Cutting engine:** [Smart Media Cutter](https://smartmediacutter.com/) ([project source](https://github.com/skeskinen/smartcut))
 
 **Installation help:** [Installation Notes](install_notes.md) — Complete dependency requirements, installation commands, Python fingerprinting dependencies, and Smart Media Cutter setup.
 
 **Emergency help:** [Terminal recovery procedure](terminal_recovery.md) — if Factory appears frozen after processing.
 
+## Important update — startup dependency correction
+
+**Affected versions:** V245.05 Stage 4 (V245.05-S4) through V245.22, including intervening development builds. **First corrected version: V245.23.**
+
+During the development of Factory's fingerprinting capabilities, we introduced a startup dependency check that prevented the entire application from running if SceneDetect or any of the required fingerprinting Python modules were missing. This was an oversight on our part and contrary to Factory's intended principle of graceful degradation. A user should not be denied access to unrelated FFmpeg, Smart Media Cutter, filename, metadata, or other available operations simply because an optional feature cannot operate.
+
+V245.23 corrects this behavior. Fingerprinting dependencies are now checked at startup for capability reporting and enforced where the associated operations require them. Missing fingerprinting support no longer prevents Factory from starting, provided the core dependencies are satisfied. Full installation is still recommended for access to all features.
+
+### Check your Factory version
+
+If Factory starts, the version number is displayed near the top of the main menu. If Factory cannot start, open a terminal in the folder containing your copy of `factory.sh` and enter:
+
+```bash
+grep -m1 '^FACTORY_VERSION=' ./factory.sh
+```
+
+A corrected V245.23 copy reports:
+
+```text
+FACTORY_VERSION="V245.23"
+```
+
+You can also open the script in a text editor and look for `FACTORY_VERSION` near the beginning of the file. If your script has a different filename, use that filename instead of `factory.sh`. The version inside the script is authoritative; renaming the file does not update its contents.
+
+### Replace an affected copy
+
+1. Obtain the complete corrected V245.23 script, or a later supported version, from the [Factory project](https://github.com/secarider/The_Factory) when available there, or directly from the project maintainer.
+2. Exit any running Factory session normally before replacing its script. Retain a backup of the old script outside your active working copies if desired.
+3. Replace the affected `factory.sh` with the complete corrected script, retaining the filename `factory.sh` if that is how you normally invoke Factory. Do not replace your media, template repositories, CSV maps, OEM archives, configuration, or registered Smart Media Cutter AppImage.
+4. From the folder containing the replacement, verify the version again and restore executable permission if necessary:
+
+   ```bash
+   grep -m1 '^FACTORY_VERSION=' ./factory.sh
+   chmod +x ./factory.sh
+   ./factory.sh
+   ```
+
+5. Repeat for any other portable copies of Factory that you use in separate working folders or TOOLBOX locations. Updating one copy does not automatically update the others.
+
+We recommend withdrawing affected copies from active use even if all fingerprinting dependencies are presently installed. The correction is in the Factory script itself; reinstalling fingerprint packages is not a substitute for updating the script.
+
+We apologize for the unnecessary restriction. Graceful degradation and startup with missing optional feature dependencies are now explicit regression-test requirements for future Factory revisions.
+
 ## Contents
 
+- [Important update — startup dependency correction](#important-update--startup-dependency-correction)
 - [What Factory does](#what-factory-does)
 - [Requirements and installation](#requirements-and-installation)
 - [Smart Media Cutter setup](#smart-media-cutter-setup)
@@ -52,7 +95,7 @@ The normal path is **SmartCut-first**. Full-file conversion and keyframe normali
 
 For comprehensive installation instructions, dependency explanations, and verification procedures, see [Installation Notes](install_notes.md).
 
-THE_FACTORY is a **Bash** application designed for Linux. The following example matches the script's documented setup for **Debian, Ubuntu, and Linux Mint** systems; other distributions require equivalent packages.
+THE_FACTORY is a **Bash** application designed for Linux. The following recommended full installation example matches the script's documented setup for **Debian, Ubuntu, and Linux Mint** systems; other distributions require equivalent packages.
 
 ```bash
 sudo apt update && sudo apt install -y \
@@ -66,14 +109,14 @@ python3 -m pip install --user --no-deps --break-system-packages 'ImageHash==4.3.
 
 **Why both Python commands?** `scenedetect` is installed as its own command with `pipx`; Factory's fingerprint passes also import packages from the ordinary `python3` environment. An isolated pipx installation does not supply those ordinary Python imports.
 
-Check the required fingerprint modules with:
+Check the modules needed for full fingerprinting support with:
 
 ```bash
 python3 -c 'import imagehash, cv2, PIL, scipy, pywt'
 command -v scenedetect
 ```
 
-Factory checks the general requirements (`ffmpeg`, `ffprobe`, `bc`, `awk`, `sed`, `grep`, and `df`) and its fingerprint dependencies at startup. Missing required dependencies trigger an installation/help report rather than a partially working session.
+As of V245.23, Factory requires the core commands `ffmpeg`, `ffprobe`, `bc`, `awk`, `sed`, `grep`, `df`, and `python3` at startup. Missing core dependencies trigger an installation/help report and prevent startup. SceneDetect and the specialized Python fingerprinting modules are feature dependencies: missing components are reported, and only the affected operations are restricted. Unaffected operations remain available. Dependency Status can refresh the capability checks after installation.
 
 Other tools used by particular workflows include `mkvpropedit` (from MKVToolNix), `ffplay`, `findmnt`, and `iconv` where available. `less` supports convenient viewing of long text reports.
 
@@ -372,7 +415,7 @@ These prefixes identify different products. A COMPAT file is **not** a REKEY fil
 
 **Smart Media Cutter is not detected.** Check the local `smc.app` or use the startup registration option for an executable AppImage. Registration uses a symlink; the older pipx SmartCut executable is not a supported replacement.
 
-**Fingerprint dependencies fail at startup.** Verify `scenedetect` is on `PATH` and that the ordinary `python3` process can import `imagehash`, `cv2`, `PIL`, `scipy`, and `pywt`.
+**Factory refuses to start because fingerprint dependencies are missing.** Check the script version without launching it, using the [startup dependency correction](#important-update--startup-dependency-correction) instructions above. Replace an affected copy with V245.23 or a later supported version. On corrected versions, missing fingerprint dependencies should restrict only the affected operations. To restore full fingerprinting support, verify `scenedetect` is on `PATH` and that the ordinary `python3` process can import `imagehash`, `cv2`, `PIL`, `scipy`, and `pywt`. See [Installation Notes](install_notes.md).
 
 **Intro or outro matches are unreliable.** Recheck the actual season's template, scan ranges, anchor and threshold choices, and whether there are multiple opening or closing variations.
 
@@ -395,3 +438,5 @@ THE_FACTORY integrates and orchestrates work built on independent open-source an
 THE_FACTORY is an orchestration script; linked software retains its own license and distribution terms. Smart Media Cutter is separately installed and manages its own licensing.
 
 ---
+
+*General workflow documentation reflects the V245.05 Stage 7 baseline. Startup dependency policy and replacement instructions updated for the V245.23 hotfix. Comprehensive workflow documentation revision remains pending. A whole-number V246 release is planned but has not been declared released here.*
