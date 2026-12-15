@@ -8,11 +8,11 @@
 # ==============================================================================
 # #MARKER: FACTORY RELEASE IDENTITY
 # ==============================================================================
-# RELEASE: V245.21  |  PREVIOUS: V245.20
-# CHANGES: Rescue cascade foundation, advisory diagnostics, verified no-clobber candidates; welcome page.
+# RELEASE: V245.23  |  PREVIOUS: V245.22
+# CHANGES: Nonfatal fingerprint discovery, feature-level dependency gates, graceful template creation.
 # Full release history and test results reside in the separate change manifest.
 # ==============================================================================
-FACTORY_VERSION="V245.21"
+FACTORY_VERSION="V245.23"
 
 # ======================================================================
 # #MARKER: FACTORY DEVELOPMENT RULES
@@ -54,8 +54,8 @@ FACTORY_VERSION="V245.21"
 # -----------------------------------------------------------------------------------------
 # Copy -Without the # and space- And Run One Of These Lines In Your Terminal To Install The Tools Needed To Run The Script:
 # -----------------------------------------------------------------------------------------
-#   LEGACY MINIMAL SETUP (insufficient for the S4+ mandatory fingerprint checks)
-# sudo apt update && sudo apt install ffmpeg bc pipx mkvtoolnix -y && pipx install "scenedetect[opencv]"
+#   CORE / FULL SETUP: fingerprinting libraries are feature dependencies, not startup requirements
+# sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3
 # =========================================================================================
 # !!! FACTORY SETUP / DEPENDENCY CHECKLIST !!!
 # =========================================================================================
@@ -120,7 +120,7 @@ FACTORY_VERSION="V245.21"
 # Supplies common Linux tools including df, sort, head, tail, and more.
 #
 # python3:
-# Runs Factory's local xHash / pHash IntroFind engine.
+# Core interpreter for shared media helpers and the local xHash / pHash engine.
 #
 # python3-pip:
 # Supports Python package tooling when needed.
@@ -129,7 +129,7 @@ FACTORY_VERSION="V245.21"
 # Isolated installer / runner for optional Python command-line tools.
 #
 # scenedetect[opencv]:
-# REQUIRED at startup for scene-driven intro fingerprint passes (1-4).
+# Required only for scene-driven intro fingerprint passes (1-4).
 # Installed as a command with pipx; its isolated modules do not satisfy the
 # separate ordinary-python3 imports of imagehash, cv2, PIL, scipy and pywt.
 # See the global dependency help wall for complete installation guidance.
@@ -6933,6 +6933,194 @@ media_truth_stream_rows() {
     done <<< "$rows"
 }
 
+# Packet evidence is shared by Truth Probe and Rescue. Stream the records rather
+# than retaining every packet in memory. The caller owns any evidence files.
+# DTS is inspected in demux order; reordered video PTS is not a decoding error.
+media_truth_packet_scan() {
+    LC_ALL=C timeout -k 3s 120s python3 - "$1" "${2:-full}" <<'PYTRUTH'
+import json, math, subprocess, sys, tempfile
+path, scope = sys.argv[1:]
+def number(v):
+    try:
+        n = float(v)
+        return n if math.isfinite(n) else None
+    except (TypeError, ValueError):
+        return None
+try:
+    with tempfile.TemporaryFile() as errors:
+        info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_chapters','-of','json','--',path], stderr=errors))
+        streams = {}
+        for s in info.get('streams', []):
+            tags = s.get('tags', {}); disp = s.get('disposition', {})
+            kind = s.get('codec_type', 'unknown')
+            if kind == 'video' and disp.get('attached_pic'): kind = 'cover'
+            streams[s['index']] = dict(index=s['index'], kind=kind, codec=s.get('codec_name','unknown'),
+                language=tags.get('language','und'), title=tags.get('title',''), default=disp.get('default',0), forced=disp.get('forced',0),
+                channels=s.get('channels'), rate=s.get('sample_rate'), packets=0, missing_pts=0, missing_dts=0,
+                first=None, end=None, prev_dts=None, prev_duration=None, backward=0, gaps=0, max_gap=0., corrupt=0,
+                keys=0, first_key=None, prev_key=None, max_key_gap=0., min_key_gap=None, key_gap_sum=0., key_intervals=0)
+        args = ['ffprobe','-v','error']
+        if scope == 'sample': args += ['-read_intervals','%+12']
+        args += ['-show_packets','-show_entries','packet=stream_index,pts_time,dts_time,duration_time,flags','-of','compact=p=0:nk=0','--',path]
+        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors, text=True, encoding='utf-8', errors='replace') as p:
+            for line in p.stdout:
+                fields = dict(x.split('=',1) for x in line.strip().split('|') if '=' in x)
+                if 'stream_index' not in fields: continue
+                s = streams.get(int(fields['stream_index']))
+                if s is None: continue
+                pts, dts, dur = (number(fields.get(k)) for k in ('pts_time','dts_time','duration_time'))
+                s['packets'] += 1
+                s['missing_pts'] += pts is None; s['missing_dts'] += dts is None
+                flags = fields.get('flags',''); s['corrupt'] += 'C' in flags
+                if pts is not None:
+                    end = pts + max(0., dur or 0.)
+                    s['first'] = pts if s['first'] is None else min(s['first'],pts)
+                    s['end'] = end if s['end'] is None else max(s['end'],end)
+                if s['kind'] in ('video','audio') and dts is not None:
+                    if s['prev_dts'] is not None:
+                        delta = dts - s['prev_dts']; gap = delta - (s['prev_duration'] or 0.)
+                        s['backward'] += delta < -0.000001
+                        if gap > 1.: s['gaps'] += 1; s['max_gap'] = max(s['max_gap'],gap)
+                    s['prev_dts'], s['prev_duration'] = dts, dur
+                if s['kind'] == 'video' and 'K' in flags:
+                    s['keys'] += 1
+                    if pts is not None:
+                        if s['first_key'] is None: s['first_key'] = pts
+                        if s['prev_key'] is not None and pts >= s['prev_key']:
+                            gap = pts-s['prev_key']; s['max_key_gap'] = max(s['max_key_gap'],gap)
+                            s['min_key_gap'] = gap if s['min_key_gap'] is None else min(s['min_key_gap'],gap)
+                            s['key_gap_sum'] += gap; s['key_intervals'] += 1
+                        s['prev_key'] = pts
+            rc = p.wait()
+        errors.seek(0)
+        # Count error lines, retain only a short excerpt, never the entire log.
+        count = 0; excerpt = []
+        for line in errors:
+            count += 1
+            if len(excerpt) < 5: excerpt.append(line.decode('utf-8','replace').strip())
+        print(json.dumps(dict(scope=scope, complete=(rc==0 and count==0), exit=rc, errors=count, excerpt=excerpt,
+            streams=list(streams.values()), chapters=info.get('chapters',[])), ensure_ascii=True))
+        sys.exit(0 if rc==0 else 1)
+except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+    print('Packet inspection failed: '+str(exc), file=sys.stderr)
+    sys.exit(1)
+PYTRUTH
+}
+
+# Plain-text report and advisory comparison. 3 means review, not failed decode.
+# Pair streams by type and ordinal (same mapping order), not by container index.
+media_truth_packet_report() {
+    LC_ALL=C python3 - "$@" <<'PYREPORT'
+import json, sys
+try:
+    scans = [json.load(open(p, encoding='utf-8')) for p in sys.argv[1:]]
+except (OSError, ValueError):
+    print('Packet evidence unavailable or incomplete.'); sys.exit(3)
+def fmt(n): return 'N/A' if n is None else f'{n:.3f}'
+def span(s): return None if s['first'] is None or s['end'] is None else s['end']-s['first']
+def av(s): return s['kind'] in ('video','audio')
+def grouped(scan):
+    groups = {}; result = {}
+    for s in scan['streams']:
+        k = s['kind']; groups[k] = groups.get(k,0)+1; result[(k,groups[k])] = s
+    return result
+def clean(text): return ''.join(c if c.isprintable() else '?' for c in str(text))
+review = False
+for i, scan in enumerate(scans):
+    label = ('Source' if i==0 else 'Product') if len(scans)>1 else 'Media'
+    print(f"{label} packet inspection ({scan['scope']}): {'no reported demux errors' if scan['complete'] else 'INCOMPLETE / DEMUX ERRORS'}")
+    review |= not scan['complete']
+    for e in scan['excerpt']: print('  '+clean(e))
+    for s in scan['streams']:
+        print(f"  #{s['index']} {s['kind']} {s['codec']}: packets={s['packets']} PTS={fmt(s['first'])}..{fmt(s['end'])} span={fmt(span(s))}s")
+        if av(s):
+            print(f"    Missing PTS/DTS={s['missing_pts']}/{s['missing_dts']}  DTS regressions={s['backward']}  gaps >1s={s['gaps']} (max {s['max_gap']:.3f}s)  corrupt flags={s['corrupt']}")
+            if s['kind']=='video':
+                n=s['key_intervals']; mean=s['key_gap_sum']/n if n else None
+                print(f"    Key packets={s['keys']}  first/last key PTS={fmt(s['first_key'])}/{fmt(s['prev_key'])}  observed key intervals min/mean/max={fmt(s['min_key_gap'])}/{fmt(mean)}/{fmt(s['max_key_gap'] if n else None)}s")
+            if s['backward'] or s['gaps']: print('    Timing anomaly: inspect source timestamps; remux may not correct a real discontinuity.')
+            if s['corrupt']: print('    Corrupt packet flags: consider decode reconstruction if stream copy fails.')
+            if s['missing_pts']: print('    Missing PTS: generation may help when usable DTS exists.')
+            if i==len(scans)-1 and (not s['packets'] or s['first'] is None or s['missing_pts'] or s['backward'] or s['gaps'] or s['corrupt']): review=True
+    print(f"  Chapters: {len(scan['chapters'])}")
+if len(scans)==2:
+    a,b=map(grouped,scans)
+    print('Source / product coverage (type + ordinal):')
+    if a.keys()!=b.keys(): print('  Stream types/counts differ.'); review=True
+    for k in sorted(a.keys() & b.keys()):
+        x,y=a[k],b[k]; name=f'{k[0]} {k[1]}'
+        if av(x):
+            sx,sy=span(x),span(y)
+            print(f'  {name}: span {fmt(sx)} -> {fmt(sy)}s; packets {x["packets"]} -> {y["packets"]}')
+            if sx is None or sy is None or abs(sx-sy)>max(.25,min(2.,sx*.02)):
+                print('    Coverage differs or is unknown.'); review=True
+        if any(x[f]!=y[f] for f in ('language','title','default','forced','channels','rate')):
+            print(f'  {name}: language/title/disposition or audio format changed.'); review=True
+    def offsets(group):
+        v=group.get(('video',1),{}); result={}
+        for k,s in group.items():
+            if k[0]=='audio' and all(z is not None for z in (s['first'],s['end'],v.get('first'),v.get('end'))):
+                result[k]=(s['first']-v['first'],s['end']-v['end'])
+        return result
+    ao,bo=offsets(a),offsets(b)
+    if ao.keys()!=bo.keys(): print('  Relative audio/video timing comparison incomplete.'); review=True
+    for k in sorted(ao.keys() & bo.keys()):
+        x,y=ao[k],bo[k]
+        print(f'  Audio {k[1]} relative to first video: start {x[0]:+.3f} -> {y[0]:+.3f}s; end {x[1]:+.3f} -> {y[1]:+.3f}s')
+        if max(abs(x[0]-y[0]),abs(x[1]-y[1]))>.25: print('    Relative timing changed; review sync.'); review=True
+    def chapters(scan):
+        return [(float(c['start_time']),float(c['end_time']),c.get('tags',{}).get('title','')) for c in scan['chapters']]
+    try:
+        ca,cb=map(chapters,scans)
+        if len(ca)!=len(cb) or any(abs(x[0]-y[0])>.25 or abs(x[1]-y[1])>.25 or x[2]!=y[2] for x,y in zip(ca,cb)):
+            print('  Chapter count, timing or titles differ.'); review=True
+    except (ValueError, KeyError, TypeError): print('  Chapter comparison inconclusive.'); review=True
+print('Packet timing is advisory; missing DTS may be normal, key flags do not prove independent decoding, and timing does not prove lip sync.')
+sys.exit(3 if review else 0)
+PYREPORT
+}
+
+media_truth_show_report() {
+    local row
+    while IFS= read -r row; do printf '%b     %s%b\n' "$WHITE" "$row" "$NC"; done < "$1"
+}
+
+# Optional read-only diagnostic; no OEM artifacts or persistent files.
+media_truth_packet_diagnostic() (
+    local work rc=0 scan_rc=0
+    work="$(mktemp -d)" || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    echo -e "${CYAN} = = > Packet inspection (${2:-full}; 120-second limit).${NC}"
+    media_truth_packet_scan "$1" "${2:-full}" > "$work/scan.json" 2> "$work/errors" || scan_rc=$?
+    if ((scan_rc==130 || scan_rc==143 || scan_rc==255)); then return "$scan_rc"; fi
+    if ((scan_rc==0)); then
+        if [[ -n "${3:-}" ]]; then
+            factory_filename_line "${CYAN} = = > Compare With:${NC} " "$3"
+            scan_rc=0; media_truth_packet_scan "$3" full > "$work/other.json" 2> "$work/other_errors" || scan_rc=$?
+            if ((scan_rc==130 || scan_rc==143 || scan_rc==255)); then return "$scan_rc"; fi
+            if ((scan_rc==0)); then
+                media_truth_packet_report "$work/scan.json" "$work/other.json" > "$work/report" || rc=$?
+            else
+                echo -e "${YE} = = > Comparison scan incomplete or timed out.${NC}"
+                media_truth_show_report "$work/other_errors"
+                media_truth_packet_report "$work/scan.json" > "$work/report" || :
+                rc=3
+            fi
+        else
+            media_truth_packet_report "$work/scan.json" > "$work/report" || rc=$?
+        fi
+        media_truth_show_report "$work/report"
+        if ((rc!=0)); then echo -e "${YE} = = > Packet evidence needs review; this is not a decode verdict.${NC}"; fi
+    else
+        echo -e "${YE} = = > Packet scan incomplete or timed out.${NC}"
+        media_truth_show_report "$work/errors"
+        rc=3
+    fi
+    return "$rc"
+)
+
 run_media_truth_probe() {
 	local f="$1"
 	local codec_name profile pix_fmt width height level
@@ -7042,7 +7230,7 @@ run_video_truth_probe() {
 # - Avoid requiring manual path typing for routine diagnostics
 # =========================
 run_video_truth_probe_menu() {
-	local -a vids=()
+	local -a vids=() compare_vids=()
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
@@ -7058,6 +7246,7 @@ run_video_truth_probe_menu() {
 
 	# Reuse Factory's existing colored one-file picker. Do not change
 	# Media Truth Probe's eligible extension list or probe behavior.
+	compare_vids=("${vids[@]}")
 	if ! pick_one_template_source vids "MEDIA TRUTH PROBE / SELECT VIDEO"; then
 		echo -e "${YE} = = > Media Truth Probe Cancelled.${NC}"
 		return 0
@@ -7065,6 +7254,20 @@ run_video_truth_probe_menu() {
 	run_video_truth_probe "${vids[0]}"
     if ask_yes_no " = = > Run Short Rescue Diagnostic / Entry Recommendation? (y/n or 1/2): "; then
         rescue_initial_diagnosis "${vids[0]}"
+    fi
+    if ask_yes_no " = = > Run Full Packet / Timestamp / Keyframe Inspection? (y/n or 1/2): "; then
+        if ((${#compare_vids[@]}>1)) && ask_yes_no " = = > Compare With A Second Video? (y/n or 1/2): "; then
+            if pick_one_template_source compare_vids "MEDIA TRUTH PROBE / SELECT COMPARISON VIDEO"; then
+                if [[ "${vids[0]}" -ef "${compare_vids[0]}" ]]; then
+                    echo -e "${YE} = = > Same file selected; running single-file inspection.${NC}"
+                    media_truth_packet_diagnostic "${vids[0]}" || true
+                else
+                    media_truth_packet_diagnostic "${vids[0]}" full "${compare_vids[0]}" || true
+                fi
+            fi
+        else
+            media_truth_packet_diagnostic "${vids[0]}" || true
+        fi
     fi
     if ask_yes_no " = = > Run Full Video / Audio Decode Test? (y/n or 1/2): "; then
         rescue_truth_full_decode "${vids[0]}" || true
@@ -7131,7 +7334,7 @@ avi_rescue_profile_explanation() {
         DECODE) printf '%s\n' 'Decode recoverable video and encode new H.264 frames; copy other supported streams.' ;;
         BWDIF) printf '%s\n' 'Rebuild video with deinterlacing. This is a field treatment, not stronger error recovery.' ;;
         DENOISE) printf '%s\n' 'Rebuild video with noise reduction. This may improve appearance, not structural damage.' ;;
-        LASTCHANCE) printf '%s\n' 'Combine deinterlacing, denoising and a fixed GOP. Current decoder tolerance is unchanged.' ;;
+        LASTCHANCE) printf '%s\n' 'Denoise and rebuild a fixed GOP; bypass deinterlacing for progressive metadata, otherwise treat marked interlaced frames. Decoder tolerance is unchanged.' ;;
     esac
 }
 
@@ -7161,7 +7364,7 @@ rescue_decode_has_frames() {
 
 # Caller may use advisory recommendation; metadata is not proof of visual condition.
 rescue_initial_diagnosis() {
-    local file="$1" summary field result=0 sample_dir
+    local file="$1" summary field result=0 sample_dir row
     RESCUE_RECOMMENDED=1
     RESCUE_FIELD=unknown
     echo -e "${CYAN} = = > INITIAL RESCUE DIAGNOSIS${NC}"
@@ -7187,9 +7390,30 @@ rescue_initial_diagnosis() {
     else
         echo -e "${YE} = = > Sample decode did not pass; decode reconstruction may help.${NC}"
         RESCUE_RECOMMENDED=2
+        # Separate video from combined A/V failure; a passing video sample
+        # does not prove the audio was the cause, but informs the retry choice.
+        if timeout -k 3s 30s ffmpeg -nostdin -hide_banner -nostats -loglevel warning -xerror -err_detect explode -i "$file" -map 0:V:0 -an -t 12 -progress pipe:1 -f null - > "$sample_dir/video_progress" 2> "$sample_dir/video_log" && rescue_decode_has_frames "$sample_dir/video_progress"; then
+            echo -e "${YE} = = > Video-only sample passed; inspect audio/other streams. Audio rebuild retry may help if copying fails.${NC}"
+        else
+            echo -e "${YE} = = > Video-only sample also failed or was inconclusive; reconstruction may be necessary.${NC}"
+        fi
     fi
     if [[ -s "$sample_dir/log" ]]; then
         while IFS= read -r row; do printf '%b     %s%b\n' "$WHITE" "$row" "$NC"; done < <(head -8 "$sample_dir/log")
+    fi
+    echo -e "${CYAN} = = > First-interval packet evidence (advisory).${NC}"
+    if media_truth_packet_scan "$file" sample > "$sample_dir/packets.json" 2> "$sample_dir/packet_errors"; then
+        media_truth_packet_report "$sample_dir/packets.json" > "$sample_dir/packet_report" || :
+        media_truth_show_report "$sample_dir/packet_report"
+    else
+        echo -e "${YE} = = > Packet inspection inconclusive.${NC}"
+    fi
+    echo -e "${CYAN} = = > Field-content sample (up to 120 frames / 30 seconds).${NC}"
+    if timeout -k 3s 30s ffmpeg -nostdin -hide_banner -nostats -loglevel info -i "$file" -map 0:V:0 -vf idet -frames:v 120 -an -f null - > /dev/null 2> "$sample_dir/idet"; then
+        while IFS= read -r row; do printf '%b     %s%b\n' "$WHITE" "$row" "$NC"; done < <(grep -E 'Repeated Fields:|Single frame detection:|Multi frame detection:' "$sample_dir/idet" | tail -3)
+        echo -e "${WHITE}     Content detection can disagree with metadata; inspect visually before choosing BWDIF.${NC}"
+    else
+        echo -e "${YE} = = > Field-content sample inconclusive.${NC}"
     fi
     rm -rf -- "$sample_dir"
     case "$RESCUE_FIELD" in
@@ -7256,7 +7480,7 @@ rescue_available_name() {
 # All output candidates are generated from the original. Failed candidates are
 # retained only in the attempt evidence directory, never as ordinary outputs.
 avi_rescue_attempt() (
-    local src="$1" profile="$2" out="$3" start="${4:-}" dur="${5:-}"
+    local src="$1" profile="$2" out="$3" start="${4:-}" dur="${5:-}" audio_policy="${6:-copy}"
     local work="" evidence="" candidate rescue_worker="" rc=0 verdict=0
     local source_summary="" output_summary="" sf=N/A sd=N/A sv=0 sa=0 ss=0 st=0
     local of od ov oa os ot expected=N/A elapsed_start=$SECONDS row line data_rows=""
@@ -7268,7 +7492,26 @@ avi_rescue_attempt() (
         DECODE) encode_args=(-c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -c:a copy -c:s copy -c:t copy) ;;
         BWDIF) encode_args=(-vf 'bwdif,format=yuv420p' -c:v libx264 -preset slow -crf 20 -c:a copy -c:s copy -c:t copy) ;;
         DENOISE) encode_args=(-vf 'hqdn3d=1.5:1.5:6:6,format=yuv420p' -c:v libx264 -preset slow -crf 20 -c:a copy -c:s copy -c:t copy) ;;
-        LASTCHANCE) encode_args=(-vf 'bwdif,hqdn3d=1.5:1.5:6:6,format=yuv420p' -c:v libx264 -preset slow -crf 18 -g 24 -keyint_min 24 -sc_threshold 0 -c:a copy -c:s copy -c:t copy) ;;
+        LASTCHANCE)
+            local fields last_filter='bwdif=deint=interlaced,hqdn3d=1.5:1.5:6:6,format=yuv420p'
+            fields="$(timeout 15s ffprobe -v error -select_streams V -show_entries stream=field_order -of csv=p=0 -- "$src" 2>/dev/null)" || fields=""
+            if [[ -n "$fields" ]] && ! grep -qv '^progressive$' <<< "$fields"; then
+                last_filter='hqdn3d=1.5:1.5:6:6,format=yuv420p'
+                echo -e "${CYAN} = = > LASTCHANCE: all real video streams report progressive; bypass deinterlacing.${NC}"
+                echo -e "${WHITE}     If field metadata is wrong, choose BWDIF explicitly.${NC}"
+            else
+                echo -e "${CYAN} = = > LASTCHANCE: deinterlace only frames marked interlaced.${NC}"
+            fi
+            encode_args=(-vf "$last_filter" -c:v libx264 -preset slow -crf 18 -g 24 -keyint_min 24 -sc_threshold 0 -c:a copy -c:s copy -c:t copy) ;;
+        *) return 1 ;;
+    esac
+    case "$audio_policy" in
+        copy) ;;
+        flac) [[ "$profile" != REMUX ]] || return 1
+              local i
+              for i in "${!encode_args[@]}"; do
+                  if [[ "${encode_args[i]}" == -c:a ]]; then encode_args[i+1]=flac; break; fi
+              done ;;
         *) return 1 ;;
     esac
     [[ -z "$start" ]] || trim_args+=(-ss "$start")
@@ -7280,11 +7523,14 @@ avi_rescue_attempt() (
     trap 'if [[ -n "$rescue_worker" ]]; then kill -TERM "$rescue_worker" 2>/dev/null || :; wait "$rescue_worker" 2>/dev/null || :; fi; rm -rf -- "$work"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    printf 'source=%s\nprofile=%s\noutput=%s\nstart=%s\nlength=%s\n' "$src" "$profile" "$out" "$start" "$dur" > "$evidence/attempt.txt"
+    printf 'source=%s\nprofile=%s\noutput=%s\nstart=%s\nlength=%s\naudio_policy=%s\n' "$src" "$profile" "$out" "$start" "$dur" "$audio_policy" > "$evidence/attempt.txt"
     echo -e "${CYAN} = = > Rescue Profile:${NC} ${YE}$(avi_rescue_profile_label "$profile")${NC}"
     factory_filename_line "${CYAN} = = > Original:${NC} " "$src"
     factory_filename_line "${CYAN} = = > Proposed Output:${NC} " "$out"
     factory_notice_mkv_data_exclusion "$src"
+    if [[ "$audio_policy" == flac ]]; then
+        echo -e "${YE} = = > Authorized audio rebuild: decode all audio tracks and encode FLAC; no intentional track omission.${NC}"
+    fi
     if source_summary="$(media_probe_summary "$src")"; then
         IFS='|' read -r sf sd sv sa ss st <<< "$source_summary"
     fi
@@ -7324,6 +7570,34 @@ avi_rescue_attempt() (
                 printf '%b = = > Expected / output duration: %s / %s seconds%b\n' "$WHITE" "$expected" "$od" "$NC"
                 if [[ "$expected" == N/A ]] || ! LC_ALL=C awk -v a="$od" -v b="$expected" 'BEGIN{d=a-b;if(d<0)d=-d;t=b*0.02;if(t<0.25)t=0.25;if(t>2)t=2;exit !(b>0&&d<=t)}'; then
                     echo -e "${YE} = = > Duration coverage differs or cannot be established; review required.${NC}"; verdict=3
+                fi
+                echo -e "${CYAN} = = > Packet coverage inspection (up to 120 seconds per file).${NC}"
+                local packet_rc=0 scan_rc=0
+                media_truth_packet_scan "$candidate" > "$evidence/product_packets.json" 2> "$evidence/product_packets.log" || scan_rc=$?
+                if ((scan_rc==130 || scan_rc==143 || scan_rc==255)); then return "$scan_rc"; fi
+                if ((scan_rc==0)); then
+                    if [[ -z "$start" && -z "$dur" ]]; then
+                        media_truth_packet_scan "$src" > "$evidence/source_packets.json" 2> "$evidence/source_packets.log" || scan_rc=$?
+                        if ((scan_rc==130 || scan_rc==143 || scan_rc==255)); then return "$scan_rc"; fi
+                        if ((scan_rc==0)); then
+                            media_truth_packet_report "$evidence/source_packets.json" "$evidence/product_packets.json" > "$evidence/packet_report.txt" || packet_rc=$?
+                        else
+                            packet_rc=3
+                            media_truth_packet_report "$evidence/product_packets.json" > "$evidence/packet_report.txt" || :
+                            echo 'Source packet inspection incomplete; comparison unavailable.' >> "$evidence/packet_report.txt"
+                        fi
+                    else
+                        media_truth_packet_report "$evidence/product_packets.json" > "$evidence/packet_report.txt" || packet_rc=$?
+                        echo 'Pilot interval: whole-source packet comparison not applicable.' >> "$evidence/packet_report.txt"
+                    fi
+                    media_truth_show_report "$evidence/packet_report.txt"
+                else
+                    packet_rc=3
+                    echo 'Product packet inspection incomplete or timed out.' > "$evidence/packet_report.txt"
+                    media_truth_show_report "$evidence/packet_report.txt"
+                fi
+                if ((packet_rc!=0)); then
+                    echo -e "${YE} = = > Packet coverage or timing needs operator review.${NC}"; verdict=3
                 fi
                 if [[ -n "$dur" && "$profile" == REMUX && -n "$start" && "$start" != 0 ]]; then
                     echo -e "${YE} = = > Stream-copy sample may start at a nearby keyframe; verify interval visually.${NC}"
@@ -7367,6 +7641,20 @@ avi_rescue_attempt() (
 
 avi_rescue_run_profile() {
     avi_rescue_attempt "$@"
+}
+
+# Explicit retry only after a failed single-file reconstruction. No batch/pilot
+# automatic transcoding. FLAC avoids another perceptual audio encoding stage.
+avi_rescue_retry_audio() {
+    local src="$1" profile="$2" out audio_rows
+    [[ "$profile" != REMUX ]] || return 1
+    audio_rows="$(timeout 15s ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 -- "$src" 2>/dev/null)" || return 1
+    [[ -n "$audio_rows" ]] || return 1
+    echo -e "${YE} = = > Audio stream copying may be incompatible; the failure may also have another cause.${NC}"
+    echo -e "${WHITE}     Optional retry from original: rebuild all audio as FLAC (codec/sample format may change; not bitstream copy).${NC}"
+    if ! ask_yes_no " = = > Retry This Profile With Audio Rebuild? (y/n or 1/2): "; then return 1; fi
+    out="$(avi_rescue_output_name "$src" "$profile" 0)"
+    avi_rescue_run_profile "$src" "$profile" "$out" '' '' flac
 }
 
 avi_rescue_pick_one_source() {
@@ -7482,7 +7770,7 @@ run_avi_rescue_cascade() {
         out="$(avi_rescue_output_name "$src" "$profile" 0)"
         echo -e "${CYAN} = = > LEVEL $level / $profile — $(avi_rescue_profile_label "$profile")${NC}"
         printf '%b     %s%b\n' "$WHITE" "$(avi_rescue_profile_explanation "$profile")" "$NC"
-        if [[ "$profile" == BWDIF || "$profile" == LASTCHANCE ]] && [[ "$RESCUE_FIELD" == progressive ]]; then
+        if [[ "$profile" == BWDIF ]] && [[ "$RESCUE_FIELD" == progressive ]]; then
             echo -e "${YE} = = > Progressive metadata: this profile deinterlaces and may be unnecessary.${NC}"
         fi
         echo -e "${WHITE}     Each level starts with the original; existing candidates are preserved.${NC}"
@@ -7491,6 +7779,7 @@ run_avi_rescue_cascade() {
             if ask_yes_no " = = > Skip To Next Level? (y/n or 1/2): "; then level=$((level+1)); continue; else return 0; fi
         fi
         rc=0; avi_rescue_run_profile "$src" "$profile" "$out" || rc=$?
+        if ((rc==1)) && [[ ! -e "$out" && ! -L "$out" ]]; then rc=0; avi_rescue_retry_audio "$src" "$profile" || rc=$?; fi
         case "$rc" in
             0) echo -e "${GR} = = > LEVEL $level PASSED TECHNICAL VERIFICATION. Review output before acceptance.${NC}" ;;
             2|3) echo -e "${YE} = = > LEVEL $level NEEDS REVIEW. A decodable candidate was retained.${NC}" ;;
@@ -7525,7 +7814,7 @@ run_avi_rescue_cascade() {
 }
 
 run_avi_rescue_one_file_full() {
-	local src profile out
+	local src profile out rc=0
 
 	if ! avi_rescue_pick_one_source src; then
 		pause
@@ -7551,13 +7840,15 @@ run_avi_rescue_one_file_full() {
 		return 0
 	fi
 
-	avi_rescue_run_profile "$src" "$profile" "$out" || true
+	avi_rescue_run_profile "$src" "$profile" "$out" || rc=$?
+    if ((rc==1)) && [[ ! -e "$out" && ! -L "$out" ]]; then avi_rescue_retry_audio "$src" "$profile" || true; fi
 	pause
 }
 
 run_avi_rescue_pilot_samples() {
 	local src start dur
-	local profile out rc passed=0 review=0 failed=0 signature idx
+	local profile out rc passed=0 review=0 failed=0 signature idx started sample_summary sample_duration sample_size status
+    local -a comparison=() comparison_colors=()
     local -a created=() signatures=()
 	local -a profiles=(REMUX DECODE BWDIF DENOISE LASTCHANCE)
 
@@ -7597,6 +7888,7 @@ run_avi_rescue_pilot_samples() {
 
 	for profile in "${profiles[@]}"; do
 		out="$(avi_rescue_output_name "$src" "$profile" 1)"
+        started=$SECONDS
         rc=0; avi_rescue_run_profile "$src" "$profile" "$out" "$start" "$dur" || rc=$?
         case "$rc" in
             0) passed=$((passed+1)); ;;
@@ -7604,16 +7896,23 @@ run_avi_rescue_pilot_samples() {
             130|143|255) echo -e "${YE} = = > Pilot interrupted; retaining completed samples.${NC}"; return 0 ;;
             *) failed=$((failed+1)); ;;
         esac
+        sample_duration=N/A; sample_size=N/A
+        case "$rc" in 0) status=PASS; comparison_colors+=("$GR");; 2) status=WARNINGS; comparison_colors+=("$YE");; 3) status=REVIEW; comparison_colors+=("$YE");; *) status=FAILED; comparison_colors+=("$REB");; esac
         if [[ "$rc" == 0 || "$rc" == 2 || "$rc" == 3 ]]; then
+            if sample_summary="$(media_probe_summary "$out")"; then IFS='|' read -r _ sample_duration _ <<< "$sample_summary"; fi
+            if sample_size="$(stat -c '%s' -- "$out")"; then sample_size="$(format_bytes_human "$sample_size")"; else sample_size=N/A; fi
             if signature="$(stat -c '%d:%i:%s:%Y' -- "$out")"; then
                 created+=("$out"); signatures+=("$signature")
             fi
         fi
+        comparison+=("$(printf '%-12s %-10s %12s %12s %8ss' "$profile" "$status" "$sample_duration" "$sample_size" "$((SECONDS-started))")")
 	done
 
 	echo
 	echo -e "${CYAN} = = > Rescue Pilot Samples Complete.${NC}"
     echo -e "${GR}     Passed: $passed${NC} ${YE}Review: $review${NC} ${REB}Failed: $failed${NC}"
+    printf '%b     %-12s %-10s %12s %12s %9s%b\n' "$CYAN" Profile Status Duration-s Size Elapsed "$NC"
+    for idx in "${!comparison[@]}"; do printf '%b     %s%b\n' "${comparison_colors[idx]}" "${comparison[idx]}" "$NC"; done
 	echo -e "${CYAN} = = > Review PILOT_RESCUE_* files in your player.${NC}"
 	echo
 
@@ -11700,6 +11999,11 @@ run_intro_template_fingerprint_report() {
 	local -a templates=()
 	local approved_template="${1:-}"
 
+	if ! require_fingerprint_feature report "Fingerprint Report"; then
+		if [[ -z "$approved_template" ]]; then pause; fi
+		return 1
+	fi
+
 	resolve_intro_template_authority || return 1
 
 	if [[ -n "$approved_template" ]]; then
@@ -13202,6 +13506,8 @@ HAS_FFPLAY=0
 HAS_LESS=0
 HAS_ICONV=0
 HAS_FINGERPRINT_DEPS=0
+declare -A FINGERPRINT_MODULE_OK=()
+FINGERPRINT_MISSING=()
 
     # ============================================================
     # #MARKER: GLOBAL DEP HELP WALL
@@ -13212,9 +13518,13 @@ HAS_FINGERPRINT_DEPS=0
     # - Keep Install Command Easy To Copy/Paste.
     # ============================================================
 show_global_dependency_help_wall() {
+	printf '%b' "$BW"
 	cat <<'EOF'
 
-	INSTALL COMMAND:
+	CORE INSTALL (startup):
+	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3
+
+	FULL INSTALL (recommended, includes optional features):
 	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less python3-opencv python3-pil python3-scipy python3-pywt && pipx install "scenedetect[opencv]"
 
 	-------------------------DEPENDENCY DESCRIPTIONS INSTALL THESE---------------------------
@@ -13250,10 +13560,13 @@ show_global_dependency_help_wall() {
 	-----------------------------------------------------------------------------------------
 	mkvpropedit:  Is part of mkvtoolnix. [mkvtoolnix.download](https://mkvtoolnix.download/)
 	-----------------------------------------------------------------------------------------
-	Fingerprint:  Python modules imagehash, cv2, PIL, scipy, and pywt are REQUIRED.
+	Fingerprint:  imagehash, cv2, PIL, scipy, pywt unlock visual hash features; not startup requirements.
 	-----------------------------------------------------------------------------------------
 
-	INSTALL COMMAND:
+	CORE INSTALL (startup):
+	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3
+
+	FULL INSTALL (recommended, includes optional features):
 	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3 python3-pip pipx mkvtoolnix util-linux less python3-opencv python3-pil python3-scipy python3-pywt && pipx install "scenedetect[opencv]"
 	-----------------------------------------------------------------------------------------
 	NOTES:
@@ -13261,7 +13574,9 @@ show_global_dependency_help_wall() {
 	- df is part of coreutils on Debian/Ubuntu/Mint systems.
 	- findmnt is usually provided by util-linux on Debian/Ubuntu/Mint systems.
 	- mkvpropedit comes from mkvtoolnix.
-	- scenedetect is REQUIRED for all six intro fingerprint passes.
+	- SceneDetect is needed for scene passes 1-4 of a complete fingerprint report.
+	- Missing fingerprint tools do not prevent startup. Only dependent features are restricted.
+	- Existing CSV cuts, manual trims and unrelated FFmpeg/SMC operations remain available.
 	- ImageHash (ordinary python3 environment):
 	  python3 -m pip install --user --no-deps --break-system-packages "ImageHash==4.3.2"
 	- Verify with: python3 -c 'import imagehash, cv2, PIL, scipy, pywt'
@@ -13269,6 +13584,7 @@ show_global_dependency_help_wall() {
 	- iconv is OPTIONAL; some detox/transliteration behavior may be reduced without it.
 	-----------------------------------------------------------------------------------------
 EOF
+	printf '%b' "$NC"
 }
 
     # ============================================================
@@ -13292,9 +13608,9 @@ print_missing_required_dep() {
 	# Only ask once per run
 	# --------------------------------------------------------
 	if [[ -z "${_DEP_HELP_SHOWN:-}" ]]; then
+		_DEP_HELP_SHOWN=1
 		if ask_yes_no " = = > Show Install / Help Wall? (y/n or 1/2): "; then
 			show_global_dependency_help_wall
-			_DEP_HELP_SHOWN=1
 		fi
 	fi
 }
@@ -13313,9 +13629,9 @@ print_missing_optional_dep() {
 	# Only ask once per run
 	# --------------------------------------------------------
 	if [[ -z "${_DEP_HELP_SHOWN:-}" ]]; then
+		_DEP_HELP_SHOWN=1
 		if ask_yes_no " = = > Show Install / Help Wall? (y/n or 1/2): "; then
 			show_global_dependency_help_wall
-			_DEP_HELP_SHOWN=1
 		fi
 	fi
 }
@@ -13335,7 +13651,7 @@ check_required_dependencies_or_die() {
 	local missing_any=0
 	local dep
 
-	for dep in ffmpeg ffprobe bc awk sed grep df; do
+	for dep in ffmpeg ffprobe bc awk sed grep df python3; do
 		if ! have_cmd "$dep"; then
 			print_missing_required_dep "$dep"
 			missing_any=1
@@ -13354,40 +13670,88 @@ check_required_dependencies_or_die() {
 }
 
 # ============================================================
-# #MARKER: REQUIRED FINGERPRINT PYTHON DEPENDENCIES
+# #MARKER: OPTIONAL FINGERPRINT PYTHON DEPENDENCIES
 # ============================================================
-# Startup validates imports in the SAME ordinary python3 environment used by
-# the fingerprint engine. A package installed only inside pipx is not enough.
-# All five are checked separately so the failure names the missing modules.
-# scenedetect is also required: four of the six fingerprint passes use it.
+# Probe ordinary python3, not pipx's isolated environment. Discovery is
+# nonfatal; only actual feature entry points enforce their requirements.
+# Refresh at startup and on demand in Dependency Status.
 # ============================================================
-check_fingerprint_dependencies_or_die() {
+discover_fingerprint_dependencies() {
 	local module
-	local -a missing=()
-
-	if ! have_cmd python3; then
-		missing+=("python3")
-	else
-		for module in imagehash cv2 PIL scipy pywt; do
-			if ! python3 -c "import importlib; importlib.import_module('$module')" >/dev/null 2>&1; then
-				missing+=("python3 module: $module")
-			fi
-		done
-	fi
-	if ! have_cmd scenedetect; then
-		missing+=("scenedetect")
-	fi
-
-	if (( ${#missing[@]} > 0 )); then
-		for module in "${missing[@]}"; do
-			echo -e "${REB} = = > Missing Required Fingerprint Dependency:${NC} ${YELLOW}$module${NC}"
-		done
-		echo -e "${REB} = = > Fingerprint Dependency Check FAILED. Factory Cannot Start.${NC}"
-		show_global_dependency_help_wall
-		exit 1
-	fi
-	HAS_FINGERPRINT_DEPS=1
+	local -a probe_prefix=()
+	if have_cmd timeout; then probe_prefix=(timeout -k 2s 10s); fi
+	HAS_FINGERPRINT_DEPS=0
+	HAS_SCENEDETECT=0
+	FINGERPRINT_MODULE_OK=()
+	for module in imagehash cv2 PIL scipy pywt; do
+		FINGERPRINT_MODULE_OK[$module]=0
+		if have_cmd python3 && "${probe_prefix[@]}" python3 -c "import importlib; importlib.import_module('$module')" >/dev/null 2>&1; then
+			FINGERPRINT_MODULE_OK[$module]=1
+		fi
+	done
+	if have_cmd scenedetect; then HAS_SCENEDETECT=1; fi
+	if fingerprint_feature_available full; then HAS_FINGERPRINT_DEPS=1; fi
 	return 0
+}
+
+# Requirements reflect the actual code paths. ImageHash may itself require
+# other imports; its own import check catches those failures too.
+fingerprint_feature_available() {
+	local feature="$1" module
+	local -a modules=()
+	FINGERPRINT_MISSING=()
+	case "$feature" in
+		full) modules=(imagehash cv2 PIL scipy pywt) ;;
+		report|temporal) modules=(imagehash PIL) ;;
+		structural) ;;
+		dhash|ahash) modules=(imagehash cv2 PIL) ;;
+		phash|compare) modules=(imagehash cv2 PIL scipy) ;;
+		whash) modules=(imagehash cv2 PIL pywt) ;;
+		*) FINGERPRINT_MISSING+=("Unsupported hash mode: $feature"); return 1 ;;
+	esac
+	for module in "${modules[@]}"; do
+		if [[ "${FINGERPRINT_MODULE_OK[$module]:-0}" != 1 ]]; then
+			FINGERPRINT_MISSING+=("python3 module: $module")
+		fi
+	done
+	case "$feature" in
+		full|report|structural)
+			if (( HAS_SCENEDETECT == 0 )); then FINGERPRINT_MISSING+=("scenedetect"); fi ;;
+	esac
+	(( ${#FINGERPRINT_MISSING[@]} == 0 ))
+}
+
+require_fingerprint_feature() {
+	local feature="$1" label="$2" missing
+	if fingerprint_feature_available "$feature"; then return 0; fi
+	echo -e "${YE} = = > $label Unavailable: Missing Or Unusable Feature Dependencies.${NC}" >&2
+	for missing in "${FINGERPRINT_MISSING[@]}"; do
+		echo -e "${CYAN}       Required:${NC} ${YELLOW}$missing${NC}" >&2
+	done
+	echo -e "${BW} = = > Other Factory Operations Remain Available. See Dependency Status For Install Help.${NC}" >&2
+	return 1
+}
+
+print_fingerprint_capability() {
+	local feature="$1" label="$2"
+	local IFS=';'
+	if fingerprint_feature_available "$feature"; then
+		echo -e "${CYAN} = = > $label:${NC} ${GREEN}AVAILABLE${NC}"
+	else
+		echo -e "${CYAN} = = > $label:${NC} ${YELLOW}UNAVAILABLE (${FINGERPRINT_MISSING[*]})${NC}"
+	fi
+}
+
+print_fingerprint_capabilities() {
+	print_fingerprint_capability report "Fingerprint Report"
+	print_fingerprint_capability structural "Scene Scout       "
+	print_fingerprint_capability temporal "Temporal Scout    "
+	print_fingerprint_capability "${INTRO_HASH_MODE:-phash}" "Intro xHash (${INTRO_HASH_MODE:-phash})"
+	print_fingerprint_capability "${OUTRO_HASH_MODE:-dhash}" "Outro xHash (${OUTRO_HASH_MODE:-dhash})"
+	if (( HAS_FINGERPRINT_DEPS == 0 )); then
+		print_fingerprint_capability full "Full Fingerprint Support"
+		echo -e "${YE} = = > Fingerprint Support Limited. Unaffected Operations Remain Available.${NC}"
+	fi
 }
 
 # ========================================================
@@ -13789,22 +14153,12 @@ smc_print_engine_report() {
     # - Warn clearly so the user knows why a feature may be unavailable.
     # ============================================================
 detect_optional_tools() {
-	if have_cmd python3; then
-		HAS_PYTHON3=1
-	else
-		print_missing_optional_dep "python3" "Python-based helper paths will be unavailable."
-	fi
+	if have_cmd python3; then HAS_PYTHON3=1; fi
 
 	if have_cmd pipx; then
 		HAS_PIPX=1
 	else
 		print_missing_optional_dep "pipx" "Easy isolated installation of scenedetect is unavailable."
-	fi
-
-	if have_cmd scenedetect; then
-		HAS_SCENEDETECT=1
-	else
-		print_missing_optional_dep "scenedetect" "Automatic intro detection missions will be unavailable."
 	fi
 
 	if have_cmd mkvpropedit; then
@@ -13932,9 +14286,7 @@ show_startup_diagnostics() {
 	echo -e "${CYAN} = = > Shared Config  :${NC} ${YELLOW}$(trim_working_path_display "$FACTORY_CONFIG_FILE" 3)${NC}"
 	echo -e "${CYAN} = = > Config State   :${NC} ${GREEN}${config_state}${NC}"
 	echo -e "${CYAN} = = > SmartCut       :${NC} ${YELLOW}$(trim_working_path_display "$smc_display" 3)${NC}"
-	if (( ${HAS_FINGERPRINT_DEPS:-0} == 1 )); then
-		echo -e "${CYAN} = = > Fingerprint Dependencies:${NC} ${GREEN}VERIFIED (Python modules + SceneDetect)${NC}"
-	fi
+	print_fingerprint_capabilities
 	smc_print_engine_report
 	echo -e "${CYAN} = = > Template Repo  :${NC} ${YELLOW}$(trim_working_path_display "$template_repo" 3)${NC}"
 	echo -e "${CYAN} = = > Repo State     :${NC} ${GREEN}${template_state}${NC}"
@@ -13973,7 +14325,7 @@ run_startup_dependency_checks() {
 	# Read-only startup: no mkdir, link changes, import, or authority prompt.
 	resolve_intro_template_authority discover
 	check_required_dependencies_or_die
-	check_fingerprint_dependencies_or_die
+	discover_fingerprint_dependencies
 	detect_optional_tools
 	# #MARKER: SMC STARTUP REGISTRATION HOOK
 	# Only when local, TOOLBOX, and registered AppImages are all unavailable.
@@ -14067,7 +14419,7 @@ check_opt() {
 	if have_cmd "$dep"; then
 		echo -e "${GREEN}[ OK ]${NC} ${GREEN}$dep${NC}"
 	else
-		echo -e "${YELLOW}[MISS]${NC} $dep  -> $note"
+		echo -e "${YELLOW}[MISS] $dep${NC} ${BW} -> $note${NC}"
 	fi
 }
 
@@ -14083,7 +14435,7 @@ inspect_dependencies() {
 
 	echo -e "${YELLOW}--- REQUIRED CORE TOOLS ---${NC}"
 
-	for dep in ffmpeg ffprobe bc awk sed grep df; do
+	for dep in ffmpeg ffprobe bc awk sed grep df python3; do
 		if have_cmd "$dep"; then
 			echo -e "${GREEN}[ OK ]${NC} ${GREEN}$dep${NC}"
 		else
@@ -14094,9 +14446,7 @@ inspect_dependencies() {
 	echo
 	echo -e "${YELLOW}--- OPTIONAL / FEATURE TOOLS ---${NC}"
 
-	check_opt python3     "Python-Based Helper Paths Unavailable"
 	check_opt pipx        "Easy Scenedetect Install Path Unavailable"
-	check_opt scenedetect "Automatic Intro Detection Unavailable"
 	check_opt mkvpropedit "Fast In-Place MKV Metadata Edits Unavailable"
 	check_opt ffplay      "Quick Preview / Review Playback Unavailable"
 	check_opt findmnt     "Drive Label Display Will Fallback"
@@ -14104,18 +14454,17 @@ inspect_dependencies() {
 	check_opt iconv       "Some Title Transliteration Behavior Reduced"
 	check_opt tee         "Some logging / transcript capture helpers will be unavailable."
 	echo
-	echo -e "${YELLOW}--- REQUIRED FINGERPRINT DEPENDENCIES ---${NC}"
-	check_opt python3 "Fingerprint Python interpreter is required"
-	check_opt scenedetect "Fingerprint scene passes 1-4 are unavailable"
-	if have_cmd python3; then
-		for dep in imagehash cv2 PIL scipy pywt; do
-			if python3 -c "import importlib; importlib.import_module('$dep')" >/dev/null 2>&1; then
-				echo -e "${GREEN}[ OK ]${NC} ${WHITE}python3: ${GREEN}$dep${NC}"
-			else
-				echo -e "${REB}[MISS]${NC} ${WHITE}python3: ${GREEN}$dep${NC}"
-			fi
-		done
-	fi
+	echo -e "${YELLOW}--- OPTIONAL FINGERPRINT FEATURE DEPENDENCIES ---${NC}"
+	discover_fingerprint_dependencies
+	check_opt scenedetect "Scene passes 1-4 and structural scout unavailable"
+	for dep in imagehash cv2 PIL scipy pywt; do
+		if [[ "${FINGERPRINT_MODULE_OK[$dep]:-0}" == 1 ]]; then
+			echo -e "${GREEN}[ OK ]${NC} ${BW}python3: ${GREEN}$dep${NC}"
+		else
+			echo -e "${YELLOW}[MISS]${NC} ${BW}python3: ${YELLOW}$dep${NC}"
+		fi
+	done
+	print_fingerprint_capabilities
 	echo
 	smc_print_engine_report
 
@@ -22601,7 +22950,12 @@ factory_review_build_intro_template() {
                 echo -e "${CYAN}       INTRO TEMPLATE — TIMING REVIEW${NC}"
                 echo -e "${CYAN}============================================================${NC}"
                 echo -e "${CYAN} = = > Review:${NC} ${GREEN}$(factory_display_path "$review")${NC}"
-                echo -e "${GREEN}     1) Accept — Optimize and Generate Fingerprint${NC}"
+                if fingerprint_feature_available report; then
+                    echo -e "${GREEN}     1) Accept — Optimize and Generate Fingerprint${NC}"
+                else
+                    echo -e "${YE} = = > Fingerprint Generation Unavailable; Approved Template Can Still Be Saved.${NC}"
+                    echo -e "${GREEN}     1) Accept — Optimize Only (Fingerprint Deferred)${NC}"
+                fi
                 echo -e "${YELLOW}     2) Reject — Discard and Re-enter Times${NC}"
                 echo -e "${CYAN}     0.) Return to Menu — Keep Review Clip${NC}"
                 echo
@@ -22623,7 +22977,9 @@ factory_review_build_intro_template() {
                         intro_title="$(factory_template_title_from_source intro "$src")"
                         factory_set_mkv_title_if_possible "$out" "$intro_title"
                         echo -e "${GR} = = > APPROVED TEMPLATE CREATED:${NC} ${GREEN}$(factory_display_path "$out")${NC}"
-                        if ! run_intro_template_fingerprint_report "$out"; then
+                        if ! require_fingerprint_feature report "Fingerprint Report"; then
+                            echo -e "${YE} = = > Approved Template Retained Without Fingerprint. Build Report Later From Intro Detection Menu.${NC}"
+                        elif ! run_intro_template_fingerprint_report "$out"; then
                             echo -e "${REB} = = > Fingerprint Report Failed; Approved Template Remains Available.${NC}"
                             echo -e "${YE} = = > Review Clip Also Retained For Inspection.${NC}"
                             pause
@@ -22715,7 +23071,12 @@ factory_import_existing_intro_clip() {
     echo -e "${CYAN} = = > Full Clip Duration:${NC} ${YELLOW}${duration}s${NC}"
     echo -e "${CYAN} = = > Original:${NC} ${GREEN}Preserved in place${NC}"
     echo -e "${CYAN} = = > Optimizer:${NC} ${YELLOW}0 to actual duration${NC}"
-    echo -e "${CYAN}     1) Approve and optimize + fingerprint${NC}"
+    if fingerprint_feature_available report; then
+        echo -e "${CYAN}     1) Approve and optimize + fingerprint${NC}"
+    else
+        echo -e "${YE} = = > Fingerprint Generation Unavailable; Import Can Still Proceed.${NC}"
+        echo -e "${CYAN}     1) Approve and optimize only (fingerprint deferred)${NC}"
+    fi
     echo -e "${CYAN}     0.) Return without changes${NC}"
     prompt_menu_choice ' = = > Selection [1 | 0.=return]: ' choice
     case "$choice" in
@@ -22744,7 +23105,12 @@ factory_import_existing_intro_clip() {
     fi
     title="$(factory_template_title_from_source intro "$src")"
     factory_set_mkv_title_if_possible "$out" "$title"
-    if ! run_intro_template_fingerprint_report "$out"; then
+    if ! require_fingerprint_feature report "Fingerprint Report"; then
+        echo -e "${YE} = = > Imported Template Retained Without Fingerprint. Build Report Later From Intro Detection Menu.${NC}"
+        echo -e "${CYAN} = = > Original Unchanged:${NC} ${GREEN}$src${NC}"
+        pause
+        return 0
+    elif ! run_intro_template_fingerprint_report "$out"; then
         echo -e "${REB} = = > Imported Template Fingerprint Failed.${NC}"
         echo -e "${CYAN} = = > Optimized Clip Retained:${NC} ${YELLOW}$out${NC}"
         echo -e "${CYAN} = = > Original Unchanged:${NC} ${GREEN}$src${NC}"
@@ -27117,6 +27483,11 @@ create_template() {
 
     echo -e "${GREEN} = = > Template Created: $candidate${NC}"
     pause
+    if ! require_fingerprint_feature report "Fingerprint Report"; then
+        echo -e "${YE} = = > Template Retained Without Fingerprint. Build Report Later From Intro Detection Menu.${NC}"
+        pause
+        return 0
+    fi
     run_intro_template_fingerprint_report
 }
 
@@ -29407,6 +29778,7 @@ cached_rekey_is_known_bad_for_raw() {
 # end of NEGATIVE REKEY CACHE CHECK
 
 ensure_phash_engine() {
+	if ! require_fingerprint_feature dhash "xHash Engine"; then return 1; fi
 	# During engine development, always rebuild from the current Factory source.
 	rm -f -- "$PHASH_ENGINE"
 
@@ -29917,6 +30289,7 @@ EOF
 }
 
 run_outrofind_selected_files() {
+	if ! require_fingerprint_feature "${OUTRO_HASH_MODE:-dhash}" "OutroFind"; then pause; return 1; fi
 	resolve_intro_template_authority || return 0
 	local -a targets=()
 	local file duration outro_scan_start outro_limit outro_output outro_result
@@ -30056,6 +30429,7 @@ run_outrofind_selected_files() {
 }
 
 run_outro_hash_compare_test() {
+	if ! require_fingerprint_feature compare "Outro Hash Compare"; then pause; return 1; fi
 	resolve_intro_template_authority || return 0
 	local -a targets=()
 	local -a hash_modes=("phash" "dhash")
@@ -30252,6 +30626,7 @@ run_intro_detection_menu() {
 				;;
 
             2)
+                if ! require_fingerprint_feature "${INTRO_HASH_MODE:-phash}" "IntroFind"; then pause; continue; fi
                 resolve_intro_template_authority || continue
                 if ! factory_select_intro_scan_templates; then pause; continue; fi
                 MODE="2"
@@ -30321,6 +30696,10 @@ run_intro_detection_menu() {
                 ;;
 
             3)
+                if ! require_fingerprint_feature "${INTRO_HASH_MODE:-phash}" "Cascading IntroFind"; then
+                    echo -e "${BW} = = > Blackdetect Only Remains Available (Option 7).${NC}"
+                    pause; continue
+                fi
                 resolve_intro_template_authority || continue
                 if ! factory_select_intro_scan_templates; then pause; continue; fi
                 MODE="4"
@@ -30684,6 +31063,7 @@ run_intro_episode_temporal_report() {
 	local scan_start="$2"
 	local candidate_limit="$3"
 
+	if ! require_fingerprint_feature temporal "Temporal Episode Scout"; then return 1; fi
 	load_intro_template_fingerprint >/dev/null 2>&1 || {
 		echo -e "${YE} = = > Temporal Episode Scout Skipped: No Fingerprint Loaded.${NC}" >&2
 		return 1
@@ -31347,6 +31727,7 @@ run_intro_episode_structural_report() {
 	local black_log=""
 	local structure_output=""
 
+	if ! require_fingerprint_feature structural "Structural Episode Scout"; then return 1; fi
 	load_intro_template_fingerprint >/dev/null 2>&1 || {
 		echo -e "${YE} = = > Structural Episode Scout Skipped: No Fingerprint Loaded.${NC}" >&2
 		return 1
@@ -31718,17 +32099,7 @@ run_intro_hash_engine() {
 # =========================
 # #MARKER: PHASH DEP CHECK
 # =========================
-if ! python3 - <<'PY' >/dev/null 2>&1
-import cv2
-from PIL import Image
-import imagehash
-PY
-then
-  echo -e "${REB} = = > xHash Engine Missing Python Modules.${NC}"
-  echo -e "${YE} = = > Missing one or more: cv2, PIL, imagehash.${NC}"
-  echo -e "${YE} = = > Mint/Ubuntu support libraries:${NC} sudo apt install python3-opencv python3-pil python3-scipy python3-pywt"
-  echo -e "${YE} = = > ImageHash (user-local, existing dependencies):${NC}"
-  echo -e "${YE}       python3 -m pip install --user --no-deps --break-system-packages 'ImageHash==4.3.2'${NC}"
+if ! require_fingerprint_feature "${INTRO_HASH_MODE:-phash}" "IntroFind"; then
   pause
   continue
 fi
@@ -31886,7 +32257,7 @@ resolved_intro_anchors="$(
 					"$SCAN_START" \
 					"$scout_analysis_limit" \
 					2>&1
-			)" || scout_output=""
+			)" || { printf '%b%s%b\n' "$BW" "$scout_output" "$NC"; scout_output=""; }
 			;;
 	esac
 
@@ -32633,6 +33004,10 @@ resolved_intro_anchors="$(
 		# #MARKER: OPTIONAL OUTROFIND PASS
 		# ================================================================
 		if (( "$(outro_template_count "$OUTRO_TEMPLATE_GLOB")" > 0 )); then
+			if ! require_fingerprint_feature "${OUTRO_HASH_MODE:-dhash}" "Optional OutroFind"; then
+				echo -e "${YE} = = > Intro Match Retained. Optional OutroFind Skipped.${NC}"
+				continue
+			fi
 
 			if already_outro_processed "$raw" || already_outro_processed "$file"; then
 				echo -e "${YELLOW} = = > Outro Already Mapped By RAW / Working Name. Skipping Optional OutroFind:${NC} ${GREEN}$raw${NC}"
