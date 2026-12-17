@@ -8,11 +8,11 @@
 # ==============================================================================
 # #MARKER: FACTORY RELEASE IDENTITY
 # ==============================================================================
-# RELEASE: V245.23  |  PREVIOUS: V245.22
-# CHANGES: Nonfatal fingerprint discovery, feature-level dependency gates, graceful template creation.
+# RELEASE: V245.24  |  PREVIOUS: V245.23
+# CHANGES: Direct Detox selection and scope, transformation displays, comparative packet warnings.
 # Full release history and test results reside in the separate change manifest.
 # ==============================================================================
-FACTORY_VERSION="V245.23"
+FACTORY_VERSION="V245.24"
 
 # ======================================================================
 # #MARKER: FACTORY DEVELOPMENT RULES
@@ -4785,10 +4785,9 @@ run_audio_sync_rescue() {
 	echo
 
 	local f
-	for f in "${targets[@]}"; do
-		echo -e "${YELLOW}$f${NC}"
-		echo -e "${CYAN}  -->${NC} ${GREEN}AUDIOFIX_$f${NC}"
-	done
+	local -a display_rows=() audio_names=("${targets[@]/#/AUDIOFIX_}")
+	factory_transform_rows display_rows targets audio_names plain
+	printf '%s\n' "${display_rows[@]}"
 
 	echo
 	echo -e "${CYAN} = = > Targets:${NC} ${YELLOW}${#targets[@]}${NC}"
@@ -5223,13 +5222,15 @@ run_timepress_video_audio() {
 	echo -e "${CYAN} = = > Sound:${NC} ${YELLOW}$sound_mode${NC}"
 	echo -e "${CYAN} = = > Targets:${NC} ${YELLOW}${#selected[@]}${NC}"
 	echo
+	local -a display_rows=() time_names=()
 	for file in "${selected[@]}"; do
 		clean="$(strip_workflow_prefixes "$(basename "$file")")"
 		clean="${clean%.*}"
 		out_file="TIMEPRESS_${percent_tag}_${clean}.mkv"
-		echo -e "${YELLOW}$file${NC}"
-		echo -e "${CYAN}  -->${NC} ${GREEN}$out_file${NC}"
+		time_names+=("$out_file")
 	done
+	factory_transform_rows display_rows selected time_names plain
+	printf '%s\n' "${display_rows[@]}"
 	echo
 	ask_yes_no " = = > Proceed With TIMEPRESS? (y/n or 1/2): " || return 0
 
@@ -7052,6 +7053,21 @@ if len(scans)==2:
         if av(x):
             sx,sy=span(x),span(y)
             print(f'  {name}: span {fmt(sx)} -> {fmt(sy)}s; packets {x["packets"]} -> {y["packets"]}')
+            if all(scan['complete'] and scan['scope']=='full' for scan in scans):
+                issues=[]
+                for field,description in [('gaps','gaps >1s'),('backward','DTS regressions'),
+                                          ('missing_pts','missing PTS'),('corrupt','corrupt flags')]:
+                    if y[field]>x[field]:
+                        issues.append(f'{description} {x[field]} -> {y[field]}')
+                if y['max_gap']-x['max_gap']>.001:
+                    issues.append(f"largest gap {x['max_gap']:.3f} -> {y['max_gap']:.3f}s")
+                if issues:
+                    print('    POSSIBLE DETERIORATION in '+name+' | '+', '.join(issues))
+                    print('    Compare playback with the original for freezes, skips and sync drift before using this candidate.')
+                    review=True
+                if x['kind']=='video' and y['packets']<x['packets']:
+                    delta=x['packets']-y['packets']
+                    print(f"    {delta} fewer video packets ({100*delta/x['packets']:.1f}%). Packet counts alone cannot establish frame loss.")
             if sx is None or sy is None or abs(sx-sy)>max(.25,min(2.,sx*.02)):
                 print('    Coverage differs or is unknown.'); review=True
         if any(x[f]!=y[f] for f in ('language','title','default','forced','channels','rate')):
@@ -7081,8 +7097,12 @@ PYREPORT
 }
 
 media_truth_show_report() {
-    local row
-    while IFS= read -r row; do printf '%b     %s%b\n' "$WHITE" "$row" "$NC"; done < "$1"
+    local row color
+    while IFS= read -r row; do
+        color=$WHITE
+        if [[ $row == '    POSSIBLE DETERIORATION in '* ]]; then color=$YE; fi
+        printf '%b     %s%b\n' "$color" "$row" "$NC"
+    done < "$1"
 }
 
 # Optional read-only diagnostic; no OEM artifacts or persistent files.
@@ -9764,6 +9784,82 @@ run_collection_detox_scan_only() {
 	fi
 }
 
+# Human-facing rows only. Keep actual plans and export data separate.
+# Prepare a list once, including for apply loops that skip individual rows.
+factory_transform_rows() {
+    local -n _display=$1 _before=$2 _after=$3
+    local kind=$4 label=${5:-} idx
+    local old_color=$YELLOW arrow_color=$CYAN new_color=$GREEN
+    if [[ $kind == recovery ]]; then
+        old_color=$YE arrow_color=$YE new_color=$GR
+    fi
+    _display=()
+    (( ${#_before[@]} )) || return 0
+    # NUL framing keeps literal backslashes, spaces and pipes out of shell parsing.
+    mapfile -d '' -t _display < <(
+        for idx in "${!_before[@]}"; do
+            printf '%s\0%s\0' "${_before[idx]}" "${_after[idx]}"
+        done | python3 -I - "${COLUMNS:-}" "$kind" "$label" "$old_color" "$arrow_color" "$new_color" "$CYAN" "$GR" "$NC" 3<&0 <<'PYROWS'
+import os, sys, unicodedata as ud
+columns, kind, label, old, arrow, new, cyan, green, reset = sys.argv[1:]
+try:
+    cols = int(columns) if columns else os.get_terminal_size(2).columns
+except (ValueError, OSError):
+    cols = 100
+try:
+    from wcwidth import wcswidth
+except ImportError:
+    def wcswidth(s):
+        return sum(0 if ud.category(c) in ('Mn','Me','Cf') else
+                   2 if ud.east_asian_width(c) in ('F','W') else 1 for c in s)
+def visible(b):
+    # Escape control bytes in untrusted filenames. Theme escapes enter only after measuring.
+    return ''.join(c if c.isprintable() or c == '\u200d' else ascii(c)[1:-1]
+                   for c in b.decode('utf-8','backslashreplace'))
+parts = iter(os.fdopen(3,'rb').read().split(b'\0')[:-1])
+pairs = [(visible(x),visible(y)) for x,y in zip(parts,parts)]
+digits = len(str(len(pairs)))
+left = max(wcswidth(x) for x,y in pairs)
+prefix_width = digits+4 if kind == 'number' else len(label)+1 if label else 2
+tag = ' [ALREADY CORRECT]'
+right = max(wcswidth(y)+(len(tag) if kind=='recovery' and x==y else 0) for x,y in pairs)
+stack = prefix_width + left + 5 + right > cols
+for i,(x,y) in enumerate(pairs,1):
+    prefix = '  '
+    if kind == 'number':
+        prefix += f'{cyan}{i:>{digits}}) {reset}'
+    elif label:
+        prefix = green+label+reset+' '
+    same = kind=='recovery' and x==y
+    gap = '\n  ' if stack else ' '*(left-wcswidth(x)+1)
+    row = prefix+(cyan if same else old)+x+reset+gap+arrow+'-->'+reset+' '+(cyan if same else new)+y+reset
+    if same: row += green+tag+reset
+    sys.stdout.buffer.write(row.encode('utf-8')+b'\0')
+PYROWS
+    )
+    # A formatter failure must never yield an empty confirmation screen.
+    if (( ${#_display[@]} != ${#_before[@]} )); then
+        _display=()
+        for idx in "${!_before[@]}"; do
+            local fallback
+            printf -v fallback '%s%d) %s%q%s\n  %s-->%s %s%q%s' "$CYAN" "$((idx+1))" "$old_color" "${_before[idx]}" "$NC" "$arrow_color" "$NC" "$new_color" "${_after[idx]}" "$NC"
+            _display+=("$fallback")
+        done
+    fi
+}
+
+factory_recovery_rows() {
+    # plan_rows belongs to the calling Recovery builder or preview.
+    local -a source_names=() target_names=()
+    local pair
+    for pair in "${plan_rows[@]}"; do
+        source_names+=("${pair%%|*}")
+        target_names+=("${pair#*|}")
+    done
+    factory_transform_rows "$1" source_names target_names recovery "${2:-}"
+}
+
+
 detox_title() {
 	local raw="$1"
 	local cleaned
@@ -9884,7 +9980,11 @@ preview_and_apply_plan_rows() {
 	echo -e "${CYAN}================================================${NC}"
 	echo
 
+	local -a display_rows=()
+	local row_index=0
+	factory_recovery_rows display_rows
 	for plan_line in "${plan_rows[@]}"; do
+		((row_index+=1))
 		if [[ "$plan_line" != *"|"* ]]; then
 			echo -e "${REB} = = > [MALFORMED PLAN ROW]${NC} $plan_line"
 			return 1
@@ -9898,12 +9998,8 @@ preview_and_apply_plan_rows() {
 			return 1
 		fi
 
-		if [[ "$old_name" == "$new_name" ]]; then
-			echo -e "  ${CYAN}${old_name}${NC} ${YELLOW}-->${NC} ${CYAN}${new_name}${NC} ${GREEN}[ALREADY CORRECT]${NC}"
-			continue
-		fi
 
-		echo -e "  ${YE}${old_name}${NC} ${YE}-->${NC} ${GR}${new_name}${NC}"
+		printf '%s\n' "${display_rows[row_index-1]}"
 	done
 	echo
 
@@ -9913,12 +10009,15 @@ preview_and_apply_plan_rows() {
 		return 0
 	fi
 
+	row_index=0
+	factory_recovery_rows display_rows ' = = > [RENAMED]'
 	for plan_line in "${plan_rows[@]}"; do
+		((row_index+=1))
 		old_name="${plan_line%%|*}"
 		new_name="${plan_line#*|}"
 
 		if [[ "$old_name" == "$new_name" ]]; then
-			echo -e "${GREEN} = = > [ALREADY CORRECT]${NC} $old_name"
+			printf '%s = = > [ALREADY CORRECT]%s %s%s%s\n' "$GR" "$NC" "$CYAN" "$old_name" "$NC"
 			((already_ok+=1)) || :
 			continue
 		fi
@@ -9929,14 +10028,14 @@ preview_and_apply_plan_rows() {
 			break
 		fi
 
-		if [[ -e "$new_name" && "$new_name" != "$old_name" ]]; then
+		if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$old_name" ]]; then
 			echo -e "${REB} = = > [TARGET EXISTS AT APPLY TIME]${NC} $new_name"
 			((failed+=1)) || :
 			break
 		fi
 
 		if mv -- "$old_name" "$new_name"; then
-			echo -e "${GR} = = > [RENAMED]${NC} ${YE}$old_name${NC} ${YE}-->${NC} ${GR}$new_name${NC}"
+			printf '%s\n' "${display_rows[row_index-1]}"
 			((applied+=1)) || :
 		else
 			echo -e "${REB} = = > [RENAME FAILED]${NC} $old_name"
@@ -10006,6 +10105,11 @@ collect_front_number_tagged_files() {
 		# ----------------------------------------------------
 		# STRICT PREFIX MATCH: ^[0-9]+[_-]
 		# ----------------------------------------------------
+		# Reject names that cannot round-trip through the line-based plan.
+		if [[ "$f" == *"|"* || "$f" == *$'\n'* || "$f" == *$'\r'* ]]; then
+			printf '%s = = > [UNSUPPORTED RECOVERY FILENAME] %q%s\n' "$REB" "$f" "$NC" >&2
+			return 1
+		fi
 		if [[ "$f" =~ ^([0-9]+)[_-] ]]; then
 			raw_number="${BASH_REMATCH[1]}"
 
@@ -10014,7 +10118,7 @@ collect_front_number_tagged_files() {
 
 			# Duplicate detection
 			if [[ -n "${seen_numbers[$number]:-}" ]]; then
-				echo -e "${REB} = = > [DUPLICATE INDEX]${NC} $raw_number (${seen_numbers[$number]} and $f)"
+				echo -e "${REB} = = > [DUPLICATE INDEX]${NC} $raw_number (${seen_numbers[$number]} and $f)" >&2
 				return 1
 			fi
 
@@ -10023,7 +10127,7 @@ collect_front_number_tagged_files() {
 			parsed_lines+=("${number}|${f}")
 
 		else
-			echo -e "${REB} = = > [INVALID PREFIX]${NC} $f"
+			echo -e "${REB} = = > [INVALID PREFIX]${NC} $f" >&2
 			return 1
 		fi
 	done
@@ -10032,7 +10136,7 @@ collect_front_number_tagged_files() {
 	# NO VALID FILES
 	# --------------------------------------------------------
 	if (( ${#parsed_lines[@]} == 0 )); then
-		echo -e "${REB} = = > No Recovery-Tagged Files Detected.${NC}"
+		echo -e "${REB} = = > No Recovery-Tagged Files Detected.${NC}" >&2
 		return 1
 	fi
 
@@ -10056,7 +10160,7 @@ collect_front_number_tagged_files() {
 
 		if (( current != expected )); then
 			printf -v missing "%03d" "$expected"
-			echo -e "${REB} = = > [MISSING INDEX]${NC} $missing"
+			echo -e "${REB} = = > [MISSING INDEX]${NC} $missing" >&2
 			return 1
 		fi
 
@@ -10066,20 +10170,20 @@ collect_front_number_tagged_files() {
 	# --------------------------------------------------------
 	# SUMMARY OUTPUT
 	# --------------------------------------------------------
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}      RECOVERY MODE FILE DETECTION SUMMARY      ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN} = = > Valid Tagged Files:${NC} ${#parsed_lines[@]}"
+	echo -e "${CYAN}================================================${NC}" >&2
+	echo -e "${CYAN}      RECOVERY MODE FILE DETECTION SUMMARY      ${NC}" >&2
+	echo -e "${CYAN}================================================${NC}" >&2
+	echo -e "${CYAN} = = > Valid Tagged Files:${NC} ${#parsed_lines[@]}" >&2
 	printf -v min_fmt "%03d" "$min_num"
 	printf -v max_fmt "%03d" "$max_num"
-	echo -e "${CYAN} = = > Index Range:${NC} $min_fmt → $max_fmt"
-	echo
+	echo -e "${CYAN} = = > Index Range:${NC} $min_fmt → $max_fmt" >&2
+	echo >&2
 
 	# Optional preview
 	for line in "${parsed_lines[@]}"; do
-		echo -e "  ${GREEN}- ${NC}${line#*|}"
+		printf '  %s- %s%s\n' "$GREEN" "${line#*|}" "$NC" >&2
 	done
-	echo
+	echo >&2
 
 	# --------------------------------------------------------
 	# FINAL OUTPUT CONTRACT
@@ -10229,13 +10333,13 @@ build_recovery_rename_plan() {
 	# --------------------------------------------------------
 	mapfile -t file_rows < <(collect_front_number_tagged_files)
 	if (( ${#file_rows[@]} == 0 )); then
-		echo -e "${REB} = = > [NO TAGGED FILE ROWS AVAILABLE]${NC}"
+		echo -e "${REB} = = > [NO TAGGED FILE ROWS AVAILABLE]${NC}" >&2
 		return 1
 	fi
 
 	mapfile -t csv_rows < <(read_episodes_csv_rows "$csv_file")
 	if (( ${#csv_rows[@]} == 0 )); then
-		echo -e "${REB} = = > [NO EPISODE CSV ROWS AVAILABLE]${NC}"
+		echo -e "${REB} = = > [NO EPISODE CSV ROWS AVAILABLE]${NC}" >&2
 		return 1
 	fi
 
@@ -10246,7 +10350,7 @@ build_recovery_rename_plan() {
 	# COUNT MATCH CHECK
 	# --------------------------------------------------------
 	if (( file_count != csv_count )); then
-		echo -e "${REB} = = > [COUNT MISMATCH]${NC} files=$file_count csv_rows=$csv_count"
+		echo -e "${REB} = = > [COUNT MISMATCH]${NC} files=$file_count csv_rows=$csv_count" >&2
 		return 1
 	fi
 
@@ -10269,7 +10373,7 @@ build_recovery_rename_plan() {
 		# ROW ALIGNMENT CHECK
 		# ----------------------------------------------------
 		if [[ "$file_row" != "$csv_row" ]]; then
-			echo -e "${REB} = = > [ROW ALIGNMENT ERROR]${NC} file_row=$file_row csv_row=$csv_row"
+			echo -e "${REB} = = > [ROW ALIGNMENT ERROR]${NC} file_row=$file_row csv_row=$csv_row" >&2
 			return 1
 		fi
 
@@ -10278,7 +10382,7 @@ build_recovery_rename_plan() {
 		# ----------------------------------------------------
 		old_ext="${old_name##*.}"
 		if [[ "$old_ext" == "$old_name" ]]; then
-			echo -e "${REB} = = > [MISSING EXTENSION]${NC} $old_name"
+			echo -e "${REB} = = > [MISSING EXTENSION]${NC} $old_name" >&2
 			return 1
 		fi
 
@@ -10288,7 +10392,7 @@ build_recovery_rename_plan() {
 		detoxed_title="$(detox_title "$raw_title")"
 
 		if [[ -z "${detoxed_title//[[:space:]]/}" ]]; then
-			echo -e "${REB} = = > [INVALID TARGET NAME]${NC} $old_name"
+			echo -e "${REB} = = > [INVALID TARGET NAME]${NC} $old_name" >&2
 			return 1
 		fi
 
@@ -10298,7 +10402,7 @@ build_recovery_rename_plan() {
 		# BASIC TARGET SANITY
 		# ----------------------------------------------------
 		if [[ -z "${new_name//[[:space:]]/}" ]]; then
-			echo -e "${REB} = = > [INVALID TARGET NAME]${NC} $old_name"
+			echo -e "${REB} = = > [INVALID TARGET NAME]${NC} $old_name" >&2
 			return 1
 		fi
 
@@ -10306,7 +10410,7 @@ build_recovery_rename_plan() {
 		# DUPLICATE TARGET INSIDE PLAN
 		# ----------------------------------------------------
 		if [[ -n "${planned_targets[$new_name]:-}" ]]; then
-			echo -e "${REB} = = > [DUPLICATE TARGET]${NC} $new_name"
+			echo -e "${REB} = = > [DUPLICATE TARGET]${NC} $new_name" >&2
 			return 1
 		fi
 		planned_targets[$new_name]=1
@@ -10314,8 +10418,8 @@ build_recovery_rename_plan() {
 		# ----------------------------------------------------
 		# EXISTING TARGET COLLISION
 		# ----------------------------------------------------
-		if [[ -e "$new_name" && "$new_name" != "$old_name" ]]; then
-			echo -e "${REB} = = > [TARGET EXISTS]${NC} $new_name"
+		if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$old_name" ]]; then
+			echo -e "${REB} = = > [TARGET EXISTS]${NC} $new_name" >&2
 			return 1
 		fi
 
@@ -10325,20 +10429,18 @@ build_recovery_rename_plan() {
 	# --------------------------------------------------------
 	# SUMMARY OUTPUT
 	# --------------------------------------------------------
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}       RECOVERY MODE RENAME PLAN SUMMARY        ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN} = = > Tagged Files Loaded :${NC} $file_count"
-	echo -e "${CYAN} = = > Episode Rows Loaded :${NC} $csv_count"
-	echo -e "${CYAN} = = > Planned Renames     :${NC} ${#plan_rows[@]}"
-	echo
+	echo -e "${CYAN}================================================${NC}" >&2
+	echo -e "${CYAN}       RECOVERY MODE RENAME PLAN SUMMARY        ${NC}" >&2
+	echo -e "${CYAN}================================================${NC}" >&2
+	echo -e "${CYAN} = = > Tagged Files Loaded :${NC} $file_count" >&2
+	echo -e "${CYAN} = = > Episode Rows Loaded :${NC} $csv_count" >&2
+	echo -e "${CYAN} = = > Planned Renames     :${NC} ${#plan_rows[@]}" >&2
+	echo >&2
 
-	for file_line in "${plan_rows[@]}"; do
-		old_name="${file_line%%|*}"
-		new_name="${file_line#*|}"
-		echo -e "  ${YE}${old_name}${NC} ${YE}-->${NC} ${GR}${new_name}${NC}"
-	done
-	echo
+	local -a display_rows=()
+	factory_recovery_rows display_rows
+	printf '%s\n' "${display_rows[@]}" >&2
+	echo >&2
 
 	# --------------------------------------------------------
 	# FINAL OUTPUT CONTRACT
@@ -10394,7 +10496,11 @@ preview_and_apply_recovery_rename_plan() {
 	echo -e "${CYAN}================================================${NC}"
 	echo
 
+	local -a display_rows=()
+	local row_index=0
+	factory_recovery_rows display_rows
 	for plan_line in "${plan_rows[@]}"; do
+		((row_index+=1))
 		if [[ "$plan_line" != *"|"* ]]; then
 			echo -e "${REB} = = > [MALFORMED PLAN ROW]${NC} $plan_line"
 			return 1
@@ -10408,7 +10514,7 @@ preview_and_apply_recovery_rename_plan() {
 			return 1
 		fi
 
-		echo -e "  ${YE}${old_name}${NC} ${YE}-->${NC} ${GR}${new_name}${NC}"
+		printf '%s\n' "${display_rows[row_index-1]}"
 	done
 	echo
 
@@ -10424,7 +10530,10 @@ preview_and_apply_recovery_rename_plan() {
 	# --------------------------------------------------------
 	# APPLY
 	# --------------------------------------------------------
+	row_index=0
+	factory_recovery_rows display_rows ' = = > [RENAMED]'
 	for plan_line in "${plan_rows[@]}"; do
+		((row_index+=1))
 		old_name="${plan_line%%|*}"
 		new_name="${plan_line#*|}"
 
@@ -10436,14 +10545,14 @@ preview_and_apply_recovery_rename_plan() {
 		fi
 
 		# Target must not now exist unless it is the same path
-		if [[ -e "$new_name" && "$new_name" != "$old_name" ]]; then
+		if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$old_name" ]]; then
 			echo -e "${REB} = = > [TARGET EXISTS AT APPLY TIME]${NC} $new_name"
 			((failed+=1)) || :
 			break
 		fi
 
 		if mv -- "$old_name" "$new_name"; then
-			echo -e "${GR} = = > [RENAMED]${NC} ${YE}$old_name${NC} ${YE}-->${NC} ${GR}$new_name${NC}"
+			printf '%s\n' "${display_rows[row_index-1]}"
 			((applied+=1)) || :
 		else
 			echo -e "${REB} = = > [RENAME FAILED]${NC} $old_name"
@@ -10763,11 +10872,9 @@ build_recovery_tail_match_plan() {
 	echo -e "${CYAN} = = > Planned Renames:${NC} ${YELLOW}${#plan_rows[@]}${NC}" >&2
 	echo >&2
 
-	for line in "${plan_rows[@]}"; do
-		old_name="${line%%|*}"
-		new_name="${line#*|}"
-		echo -e "  ${YE}${old_name}${NC} ${YE}-->${NC} ${GR}${new_name}${NC}" >&2
-	done
+	local -a display_rows=()
+	factory_recovery_rows display_rows
+	printf '%s\n' "${display_rows[@]}" >&2
 	echo >&2
 
 	printf '%s\n' "${plan_rows[@]}"
@@ -14354,7 +14461,8 @@ run_startup_dependency_checks  # - This is the actual trigger. first trigger of 
 clear
 echo
 echo
-echo -e "${RED}                          = = >${NC}${WHITE} The_Factory${NC}${CYAN} < = = ${NC}"
+echo -e "${RED}                = = >${NC}${WHITE} The_Factory${NC}${CYAN} < = = ${NC}"
+echo
 echo -e "${CYAN}   = = >   THE UNIVERSAL VIDEO SANITIZER & TRIMMER & META TITLE FIXER${NC}"
 echo -e "${CYAN}   = = >   Systematically Prepare, Process, Purify, Prune, Polish, Rehabilitate, ${NC}"
 echo -e "${CYAN}   = = >   Reconstitute And Otherwise Administratively Correct Seasonal & Episodic Videos.${NC}"
@@ -14367,11 +14475,20 @@ echo -e "${CYAN}   = = >   And An Entirely Disproportionate Amount Of Scripting 
 echo -e "${CYAN}   = = >   It May Also Be The Cause Of Erectile Dysfunction, Scabies, And Likely Scurvy.${NC}"
 echo
 echo -e "${CYAN}   = = >   It Will, However, Most Assuredly Devour Vast Quantities Of Your Available Drive Space.${NC}"
-echo -e "${CYAN}   = = >   Owing To Factory's Compulsive Preservation Of Original Files, A Few Ambitious Batch Operations${NC}"
-echo -e "${CYAN}   = = >   May Result In The Complete Exhaustion Of Your Available Storage Capacity.${NC}"
-echo -e "${CYAN}   = = >   Kindly Investigate This Possibility Before Attributing The Resulting Catastrophe To The_Factory.${NC}"
+echo -e "${CYAN}   = = >   And If You Happen To Run A Few Ambitious Batch Operations On An FTL Core With A Class B Interstitial Capacitor,${NC}"
+echo -e "${CYAN}   = = >   Then, Owing To Factory's Compulsive Preservation Of Original Files And The Areal Density Required For Such Endeavors,${NC}"
+echo -e "${CYAN}   = = >   And Depending On Local Spatial Conditions, Three-Body Calculations, And The Prevailing Quantum Aperture,${NC}"
+echo -e "${CYAN}   = = >   You Could Possibly Become The Anti-Causal Cause Of The Complete Exhaustion Of All Available Storage Space${NC}"
+echo -e "${CYAN}   = = >   In The Observable Multiverse... Before It Even Exists!${NC}"
+echo -e "${CYAN}   = = >   Well, You Can See The Conundrum This Would Create, As The Infinite Sucking Sound Would Become Self-Sustaining.${NC}"
+echo -e "${CYAN}   = = >   And Even Though An Accident Of This Magnitude Could Help Determine Whether We Exist Inside A Black Hole,${NC}"
+echo -e "${CYAN}   = = >   We At THE_FACTORY Do Not Think This Is A Good Idea And Remain Firmly Opposed To Such Irresponsible${NC}"
+echo -e "${CYAN}   = = >   And Abusive Use Of THE_FACTORY And Its Carefully Curated Incantations.${NC}"
+echo -e "${CYAN}   = = >   Therefore, From Factory Version 242 Onward, Factory Will Always Look For Signs Of A Class B Interstitial Capacitor.${NC}"
+echo -e "${CYAN}   = = >   If One Is Detected, Factory Will NOT Perform More Than Two-Dimensional Batch Processing During Any${NC}"
+echo -e "${CYAN}   = = >   Verified Single-Frame Temporal Event, Regardless Of Which Sun You Orbit.${NC}"
 echo
-echo -e "${CYAN}   = = >   Because Merely Watching Television Was Apparently Not Complicated Enough.----${NC}"
+echo -e "${CYAN}   = = >   Because Merely Watching Television Was Apparently Not Complicated Enough.${NC}"
 echo
 echo
 pause
@@ -15318,6 +15435,7 @@ run_barfix() {
 	fi
 
 	planned_outputs=()
+    local -a display_rows=() display_titles=()
     for f in "${targets[@]}"; do
         if [[ "$BARFIX_MODE" == 1 && "${f,,}" == *.mkv ]] && have_cmd mkvpropedit && media_is_matroska "$f"; then
             planned="$f"
@@ -15330,13 +15448,19 @@ run_barfix() {
 		if [[ "$BARFIX_MODE" == "1" || "$BARFIX_MODE" == "3" ]]; then
 			local t
 			t="$(barfix_display_title "$f")"
-			printf '  %b%s%b  %b->%b  %b%s%b\n' \
-				"$GREEN" "$f" "$NC" "$WHITE" "$NC" \
-				"$YELLOW" "$t" "$NC"
-		else
-			printf '  %b%s%b\n' "$GREEN" "$f" "$NC"
-		fi
-        printf "  %b = = > Output:%b %b%s%b\n" "$CYAN" "$NC" "$GREEN" "$planned" "$NC"
+            display_titles+=("$t")
+        fi
+    done
+    if (( ${#display_titles[@]} )); then
+        factory_transform_rows display_rows targets display_titles plain
+    fi
+    for idx in "${!targets[@]}"; do
+        if (( ${#display_titles[@]} )); then
+            printf '%s\n' "${display_rows[idx]}"
+        else
+            factory_filename_line "  " "${targets[idx]}" "$GREEN"
+        fi
+        printf "  %b = = > Output:%b %b%s%b\n" "$CYAN" "$NC" "$GREEN" "${planned_outputs[idx]}" "$NC"
 	done
 
 	echo
@@ -16309,10 +16433,9 @@ run_subtox_csv_authority_rename() {
 	fi
 
 	local i
-	for i in "${!rename_old[@]}"; do
-		echo -e "${YELLOW}[$((i+1))]${NC} ${GREEN}${rename_old[$i]}${NC}"
-		echo -e "${CYAN}    -->${NC} ${YELLOW}${rename_new[$i]}${NC}"
-	done
+	local -a display_rows=()
+	factory_transform_rows display_rows rename_old rename_new number
+	printf '%s\n' "${display_rows[@]}"
 
 	echo
 	echo -e "${CYAN} = = > Proposed Renames:${NC} ${YELLOW}${#rename_old[@]}${NC}"
@@ -16325,8 +16448,9 @@ run_subtox_csv_authority_rename() {
 		return 0
 	fi
 
+	factory_transform_rows display_rows rename_old rename_new plain ' = = > [CSV AUTH RENAMED]'
 	for i in "${!rename_old[@]}"; do
-		echo -e "${GREEN} = = > [CSV AUTH RENAMED]${NC} ${YELLOW}${rename_old[$i]}${NC} ${CYAN}-->${NC} ${GREEN}${rename_new[$i]}${NC}"
+		printf '%s\n' "${display_rows[i]}"
 		mv -- "${rename_old[$i]}" "${rename_new[$i]}"
 		((changed+=1)) || :
 	done
@@ -16659,10 +16783,9 @@ run_subtox_standard_rename() {
 		return 0
 	fi
 
-	for i in "${!rename_old[@]}"; do
-		echo -e "${YELLOW}[$((i+1))]${NC} ${GREEN}${rename_old[$i]}${NC}"
-		echo -e "${CYAN}    -->${NC} ${YELLOW}${rename_new[$i]}${NC}"
-	done
+	local -a display_rows=()
+	factory_transform_rows display_rows rename_old rename_new number
+	printf '%s\n' "${display_rows[@]}"
 
 	echo
 	echo -e "${CYAN} = = > Proposed Renames:${NC} ${YELLOW}${#rename_old[@]}${NC}"
@@ -16677,13 +16800,14 @@ run_subtox_standard_rename() {
 		return 0
 	fi
 
+	factory_transform_rows display_rows rename_old rename_new plain ' = = > [RENAMING]'
 	for i in "${!rename_old[@]}"; do
 		if [[ -e "${rename_new[$i]}" ]]; then
 			echo -e "${REB} = = > [SKIP EXISTS]${NC} ${YELLOW}${rename_new[$i]}${NC}"
 			continue
 		fi
 
-		echo -e "${GREEN} = = > [RENAMING]${NC} ${YELLOW}${rename_old[$i]}${NC} ${CYAN}-->${NC} ${GREEN}${rename_new[$i]}${NC}"
+		printf '%s\n' "${display_rows[i]}"
 		mv -- "${rename_old[$i]}" "${rename_new[$i]}"
 		((changed+=1)) || :
 	done
@@ -16698,139 +16822,158 @@ run_subtox_standard_rename() {
 	return 0
 }
 
+# Read a list without prompt_menu_choice, which removes all internal spaces.
+# Follow the manual picker's comma/space convention. Reject a bad list as a unit.
+detox_pick_rows() {
+    local -n picks=$1
+    local total=$2 raw token index
+    local -a tokens=()
+    local -A seen=()
+    while true; do
+        picks=()
+        seen=()
+        factory_restore_terminal
+        printf '%s = = > File Numbers [1-%d, e.g. 1 4 7 or 1,4,7 | 0.=return]: %s' "$YELLOW" "$total" "$GREEN"
+        IFS=$' \t' read -r raw || return 1
+        printf '%s\n' "$NC"
+        if is_exit_token "$raw" || [[ $raw == 0 ]]; then return 1; fi
+        if [[ ! $raw =~ ^[0-9]+(([[:space:]]*,[[:space:]]*|[[:space:]]+)[0-9]+)*$ ]]; then
+            echo -e "${REB} = = > Invalid File Selection. Try Again.${NC}"
+            continue
+        fi
+        IFS=$' \t' read -r -a tokens <<< "${raw//,/ }"
+        for token in "${tokens[@]}"; do
+            if (( ${#token} > 9 || 10#$token < 1 || 10#$token > total )); then
+                picks=()
+                break
+            fi
+            index=$((10#$token-1))
+            [[ -n ${seen[$index]:-} ]] && continue
+            seen[$index]=1
+            picks+=("$index")
+        done
+        (( ${#picks[@]} )) && return 0
+        echo -e "${REB} = = > Invalid File Selection. Try Again.${NC}"
+    done
+}
+
 run_subtox_direct_detox() {
+    local choice file new_name stem ext prefix segment i cleaned
+    local skipped=0 changed=0
+    local -a originals=() proposed=() picks_list=() chosen=() changes=() rows=()
+    echo -e "${CYAN} = = > DIRECT DETOX   |   Extensions Stay Intact${NC}"
+    echo -e "${YELLOW}     Enter or 0) Full Detox     P) Periods To Underscores Only${NC}"
+    echo -e "${CYAN}     Or enter the first underscore segment to clean, counting from the left.${NC}"
+    echo -e "${CYAN}     4 preserves the first three segments. Shorter names are skipped.${NC}"
+    echo -e "${CYAN}     Example: TNG_USA_S01E01_hello.there.mkv becomes TNG_USA_S01E01_Hello_There.mkv${NC}"
+    while true; do
+        printf '%s = = > Begin Detox [0=full | segment | P | 0.=return]: %s' "$YELLOW" "$GREEN"
+        IFS=$' \t' read -r segment || return 0
+        printf '%s\n' "$NC"
+        if is_exit_token "$segment"; then return 0; fi
+        segment=${segment:-0}
+        [[ $segment == P ]] && segment=p
+        [[ $segment == p || $segment =~ ^(0|[1-9][0-9]{0,8})$ ]] && break
+        echo -e "${REB} = = > Invalid Segment Or Mode.${NC}"
+    done
+    for file in "$@"; do
+        [[ "$file" =~ ^(SMC_|SUBPACKED_) ]] && continue
+        [[ -f "$file" ]] || continue
+        ext="${file##*.}"
+        stem="${file%.*}"
+        if [[ $segment == p ]]; then
+            new_name="${stem//./_}.$ext"
+        else
+            prefix=""
+            # Retain separators byte-for-byte, including runs of underscores.
+            for ((i=1; i<segment; i++)); do
+                if [[ $stem != *_* ]]; then
+                    ((skipped+=1))
+                    continue 2
+                fi
+                prefix+="${stem%%_*}_"
+                stem="${stem#*_}"
+            done
+            if [[ $stem == *$'\n'* ]] || ! cleaned="$(detox_title "$stem")" ||
+               ! cleaned="$(collection_detox_titlecase_words "$cleaned")" ||
+               [[ -z $cleaned || $cleaned == */* ]]; then
+                ((skipped+=1))
+                continue
+            fi
+            new_name="$prefix$cleaned.$ext"
+        fi
+        [[ "$file" == "$new_name" ]] && continue
+        originals+=("$file")
+        proposed+=("$new_name")
+    done
 
-	local -a vids=("$@")
-	local choice file new_name stem ext
-	local -a plan=()
-	local -a selected_plan=()
-
-	# --------------------------------------------------------
-	# BUILD DETOX PLAN FIRST
-	# --------------------------------------------------------
-	for file in "${vids[@]}"; do
-
-		# Skip factory outputs
-		[[ "$file" =~ ^(SMC_|SUBPACKED_) ]] && continue
-
-		[[ -f "$file" ]] || continue
-
-		ext="${file##*.}"
-		stem="${file%.*}"
-
-		new_name="$(detox_title "$stem")"
-		new_name="$(collection_detox_titlecase_words "$new_name").${ext}"
-
-		[[ "$file" == "$new_name" ]] && continue
-
-		plan+=("${file}|${new_name}")
-	done
-
-	if (( ${#plan[@]} == 0 )); then
-		echo -e "${GREEN} = = > Nothing To Change.${NC}"
-		pause
-		return 0
-	fi
-
-	# --------------------------------------------------------
-	# PREVIEW IS THE MENU
-	# --------------------------------------------------------
-	if [[ "${barfix_detox_active:-0}" != 1 ]]; then clear; fi
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}           DETOX PREVIEW                        ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-
-	for i in "${!plan[@]}"; do
-
-		IFS='|' read -r file new_name <<< "${plan[$i]}"
-
-		factory_filename_line "  ${CYAN}$((i+1)))${NC} " "$file"
-		echo -e "      ${YELLOW}-->${NC} ${GREEN}$new_name${NC}"
-		echo
-	done
-
-	echo -e "  ${YELLOW}1) Apply ONE Selected Change${NC}"
-	echo -e "  ${YELLOW}2) Apply ALL Changes${NC}"
-	echo -e "  ${YELLOW}0.) Return${NC}"
-	echo
-
-	prompt_menu_choice " = = > Select Option [1-2 | 0.=return]: " choice
-
-	if is_exit_token "$choice"; then
-		return 0
-	fi
-
-	case "$choice" in
-		1)
-			echo
-			prompt_menu_choice " = = > Enter File Number To Apply [1-${#plan[@]} | 0.=return]: " choice
-
-			if is_exit_token "$choice"; then
-				return 0
-			fi
-
-			if ! [[ "$choice" =~ ^[0-9]+$ ]] || \
-			   (( choice < 1 || choice > ${#plan[@]} )); then
-				echo -e "${REB} = = > Invalid File Selection.${NC}"
-				pause
-				return 1
-			fi
-
-			selected_plan=("${plan[$((choice-1))]}")
-			;;
-
-		2)
-			selected_plan=("${plan[@]}")
-			;;
-
-		*)
-			echo -e "${REB} = = > Invalid Selection.${NC}"
-			pause
-			return 1
-			;;
-	esac
-
-	echo
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}         SELECTED DETOX CHANGES                 ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-
-	for item in "${selected_plan[@]}"; do
-		IFS='|' read -r file new_name <<< "$item"
-		echo -e "  ${YELLOW}${file}${NC} ${CYAN}-->${NC} ${GREEN}${new_name}${NC}"
-	done
-
-	echo
-
-	if ! ask_yes_no " = = > Apply Detox Renames? (y/n or 1/2): "; then
-		echo -e "${YELLOW} = = > Detox Cancelled.${NC}"
-		pause
-		return 0
-	fi
-
-	for item in "${selected_plan[@]}"; do
-
-		IFS='|' read -r file new_name <<< "$item"
-
-		if [[ -e "$new_name" ]]; then
-			echo -e "${REB} = = > [SKIP EXISTS]${NC} ${YELLOW}$new_name${NC}"
-			continue
-		fi
-
-		echo -e "${GREEN} = = > [RENAMING]${NC} ${YELLOW}$file${NC} ${CYAN}-->${NC} ${GREEN}$new_name${NC}"
-		if mv -- "$file" "$new_name"; then
+    if [[ "${barfix_detox_active:-0}" != 1 ]]; then clear; fi
+    echo -e "${CYAN}================================================${NC}"
+    echo -e "${CYAN}           DETOX PREVIEW                        ${NC}"
+    echo -e "${CYAN}================================================${NC}"
+    if [[ $segment == p ]]; then
+        echo -e "${YE} = = > Periods To Underscores Only${NC}"
+    else
+        echo -e "${YE} = = > Detox From Segment $segment (0 = Whole Stem)${NC}"
+    fi
+    if (( skipped )); then
+        echo -e "${YE} = = > Skipped $skipped short or unsuitable name(s).${NC}"
+    fi
+    if (( ! ${#originals[@]} )); then
+        echo -e "${GREEN} = = > Nothing To Change.${NC}"
+        pause
+        return 0
+    fi
+    factory_transform_rows rows originals proposed number
+    printf '%s\n' "${rows[@]}"
+    echo
+    echo -e "  ${YELLOW}1) Apply Selected Changes (One Or More)${NC}"
+    echo -e "  ${YELLOW}2) Apply ALL Changes${NC}"
+    echo -e "  ${YELLOW}0.) Return${NC}"
+    while true; do
+        printf '%s = = > Select Option [1-2 | 0.=return]: %s' "$YELLOW" "$GREEN"
+        IFS=$' \t' read -r choice || return 0
+        printf '%s\n' "$NC"
+        if is_exit_token "$choice" || [[ $choice == 0 ]]; then return 0; fi
+        case $choice in
+            1) detox_pick_rows picks_list "${#originals[@]}" || return 0; break ;;
+            2) picks_list=("${!originals[@]}"); break ;;
+            *) echo -e "${REB} = = > Invalid Selection. Try Again.${NC}" ;;
+        esac
+    done
+    for i in "${picks_list[@]}"; do
+        chosen+=("${originals[i]}")
+        changes+=("${proposed[i]}")
+    done
+    echo -e "${CYAN}         SELECTED DETOX CHANGES                 ${NC}"
+    factory_transform_rows rows chosen changes plain
+    printf '%s\n' "${rows[@]}"
+    if ! ask_yes_no " = = > Apply Detox Renames? (y/n or 1/2): "; then
+        echo -e "${YELLOW} = = > Detox Cancelled.${NC}"
+        pause
+        return 0
+    fi
+    factory_transform_rows rows chosen changes plain ' = = > [RENAMED]'
+    for i in "${!chosen[@]}"; do
+        file=${chosen[i]}
+        new_name=${changes[i]}
+        if [[ -e "$new_name" || -L "$new_name" ]]; then
+            printf '%s = = > [SKIP EXISTS]%s %s%q%s\n' "$REB" "$NC" "$YELLOW" "$new_name" "$NC"
+            continue
+        fi
+        if [[ -f "$file" ]] && mv -nT -- "$file" "$new_name" && [[ ! -e $file && ! -L $file ]]; then
+            printf '%s\n' "${rows[i]}"
+            ((changed+=1))
             if [[ "${barfix_detox_active:-0}" == 1 ]]; then
                 barfix_renamed["$file"]="$new_name"
             fi
+        else
+            printf '%s = = > [RENAME FAILED OR SKIPPED] %q%s\n' "$REB" "$file" "$NC"
         fi
-	done
-
-	echo
-	echo -e "${GR} = = > Direct Detox Complete.${NC}"
-	pause
-	return 0
+    done
+    echo -e "${GR} = = > Direct Detox Complete. Renamed $changed of ${#chosen[@]}.${NC}"
+    pause
+    return 0
 }
 
 # =========================
@@ -18350,9 +18493,9 @@ finalize_strip_prefix_group() {
 
 	if (( ${#plan_from[@]} > 0 )); then
 		echo -e "${GR} = = > Safe Renames:${NC}"
-		for i in "${!plan_from[@]}"; do
-			echo -e "${YELLOW}     ${plan_from[$i]}${NC} ${CYAN}->${NC} ${GREEN}${plan_to[$i]}${NC}"
-		done
+		local -a display_rows=()
+		factory_transform_rows display_rows plan_from plan_to plain
+		printf '%s\n' "${display_rows[@]}"
 		echo
 	fi
 
@@ -18379,6 +18522,7 @@ finalize_strip_prefix_group() {
 		return 0
 	fi
 
+	factory_transform_rows display_rows plan_from plan_to plain ' = = > [RENAMED]'
 	for i in "${!plan_from[@]}"; do
 		if [[ -e "${plan_to[$i]}" ]]; then
 			echo -e "${REB} = = > [SKIP EXISTS]${NC} ${YELLOW}${plan_to[$i]}${NC}"
@@ -18386,7 +18530,7 @@ finalize_strip_prefix_group() {
 		fi
 
 		mv -- "${plan_from[$i]}" "${plan_to[$i]}"
-		echo -e "${GR} = = > [RENAMED]${NC} ${YELLOW}${plan_from[$i]}${NC} ${CYAN}->${NC} ${GREEN}${plan_to[$i]}${NC}"
+		printf '%s\n' "${display_rows[i]}"
 	done
 
 	echo
@@ -19588,13 +19732,19 @@ cleanup_handle_OEM_material() {
 		fi
 
 		echo -e "${CYAN} = = > Planned Renames:${NC}"
+		local -a display_rows=() promotion_names=()
 		for s in "${finished_targets[@]}"; do
 			final_name="$(cleanup_final_name_from_finished "$s" "$custom_prefix")"
-			echo -e "  ${GREEN}${s}${NC}  ->  ${YELLOW}${final_name}${NC}"
+			promotion_names+=("$final_name")
 		done
+		factory_transform_rows display_rows finished_targets promotion_names plain
+		printf '%s\n' "${display_rows[@]}"
 		echo
 
+		local display_index=-1
+		factory_transform_rows display_rows finished_targets promotion_names plain ' = = > [PROMOTED]'
 		for s in "${finished_targets[@]}"; do
+			display_index=$((display_index+1))
 			final_name="$(cleanup_final_name_from_finished "$s" "$custom_prefix")"
 
 			if [[ "$s" == "$final_name" ]]; then
@@ -19609,7 +19759,7 @@ cleanup_handle_OEM_material() {
 			fi
 
 			if mv -- "$s" "$final_name"; then
-				echo -e "${GR} = = > [PROMOTED]${NC}${YE} $final_name${NC}"
+				printf '%s\n' "${display_rows[display_index]}"
 				((renamed+=1)) || :
 			else
 				echo -e "${REB} = = > [FAILED RENAME] $s${NC}"
@@ -20605,7 +20755,11 @@ prepare_make_OEM_backups() {
     # - We want a visible "working" heartbeat during each copy
     # - We still keep per-file OK / FAIL / SKIP reporting afterward
     #
+    local -a display_rows=() backup_names=("${targets[@]/#/OEM\/OEM_}")
+    local display_index=-1
+    factory_transform_rows display_rows targets backup_names plain ' = = > [OK]'
     for f in "${targets[@]}"; do
+        display_index=$((display_index+1))
         backup="OEM/OEM_$(basename "$f")"
 
         if [[ -e "$backup" ]]; then
@@ -20617,7 +20771,7 @@ prepare_make_OEM_backups() {
         # cp -a preserves timestamps/mode where possible and avoids altering
         # the original source content.
         if run_with_progress "OEM Backup Copy: $(basename "$f")" cp -a -- "$f" "$backup"; then
-            echo -e "${GR} = = > [OK]${NC} ${GREEN}$f${NC} ${CYAN}->${NC} ${GREEN}$backup${NC}"
+            printf '%s\n' "${display_rows[display_index]}"
             ((made_count+=1)) || :
         else
             echo -e "${REB} = = > [FAIL]${NC} ${GREEN}$f${NC}"
@@ -20918,10 +21072,9 @@ preen_preview_and_apply() {
 		return 0
 	fi
 
-	for i in "${!old_ref[@]}"; do
-		echo -e "${YELLOW}[$((i+1))]${NC} ${GREEN}${old_ref[$i]}${NC}"
-		echo -e "${CYAN}    -->${NC} ${YELLOW}${new_ref[$i]}${NC}"
-	done
+	local -a display_rows=()
+	factory_transform_rows display_rows old_ref new_ref number
+	printf '%s\n' "${display_rows[@]}"
 
 	echo
 	echo -e "${CYAN} = = > Proposed Renames:${NC} ${YELLOW}${#old_ref[@]}${NC}"
@@ -20933,6 +21086,7 @@ preen_preview_and_apply() {
 		return 0
 	fi
 
+	factory_transform_rows display_rows old_ref new_ref plain ' = = > [RENAMED]'
 	for i in "${!old_ref[@]}"; do
 		if [[ -e "${new_ref[$i]}" ]]; then
 			echo -e "${RE} = = > [SKIP EXISTS]${NC} ${YELLOW}${new_ref[$i]}${NC}"
@@ -20940,7 +21094,7 @@ preen_preview_and_apply() {
 		fi
 
 		mv -- "${old_ref[$i]}" "${new_ref[$i]}"
-		echo -e "${GREEN} = = > [RENAMED]${NC} ${YELLOW}${old_ref[$i]}${NC} ${CYAN}-->${NC} ${GREEN}${new_ref[$i]}${NC}"
+		printf '%s\n' "${display_rows[i]}"
 		((changed+=1)) || :
 	done
 
@@ -21099,10 +21253,9 @@ run_line_preen() {
 	echo -e "${CYAN}================================================${NC}"
 	echo
 
-	for i in "${!new_lines[@]}"; do
-		echo -e "${YELLOW}[$((i+1))]${NC} ${GREEN}${old_lines[$i]}${NC}"
-		echo -e "${CYAN}    -->${NC} ${YELLOW}${new_lines[$i]}${NC}"
-	done
+	local -a display_rows=()
+	factory_transform_rows display_rows old_lines new_lines number
+	printf '%s\n' "${display_rows[@]}"
 
 	echo
 	if ! ask_yes_no " = = > Apply Line Preen To File? (y/n or 1/2): "; then
@@ -28337,11 +28490,14 @@ restore_OEM_prefix() {
     echo
 
     local f base new_name
+    local -a display_rows=() restore_names=()
     for f in "${OEM_files[@]}"; do
         base="$(basename "$f")"
         new_name="${base#OEM_}"
-        echo "$f  ->  ./$new_name"
+        restore_names+=("./$new_name")
     done
+    factory_transform_rows display_rows OEM_files restore_names plain
+    printf '%s\n' "${display_rows[@]}"
 
     echo
 
@@ -28367,7 +28523,10 @@ restore_OEM_prefix() {
     local moved=0
     local skipped=0
 
+    local display_index=-1
+    factory_transform_rows display_rows OEM_files restore_names plain ' = = > [RESTORED]'
     for f in "${OEM_files[@]}"; do
+        display_index=$((display_index+1))
         base="$(basename "$f")"
         new_name="${base#OEM_}"
 
@@ -28378,7 +28537,7 @@ restore_OEM_prefix() {
         fi
 
         if mv -- "$f" "$new_name"; then
-            echo -e "${GREEN} = = > RESTORED: $f -> $new_name${NC}"
+            printf '%s\n' "${display_rows[display_index]}"
             ((moved+=1)) || :
         else
             echo -e "${REB} = = > FAIL: Could Not Restore $f${NC}"
