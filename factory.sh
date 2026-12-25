@@ -8,15 +8,29 @@
 # ==============================================================================
 # #MARKER: FACTORY RELEASE IDENTITY
 # ==============================================================================
-# RELEASE: V245.24  |  PREVIOUS: V245.23
-# CHANGES: Direct Detox selection and scope, transformation displays, comparative packet warnings.
+# RELEASE: V245.40  |  PREVIOUS: V245.39
+# CHANGES: Targeted display repairs and searchable SmartCut A/V tolerance cap.
 # Full release history and test results reside in the separate change manifest.
 # ==============================================================================
-FACTORY_VERSION="V245.24"
+FACTORY_VERSION="V245.40"
 
 # ======================================================================
 # #MARKER: FACTORY DEVELOPMENT RULES
 # ======================================================================
+# SCOPE PROTECTION / PRESENTATION INTEGRITY
+# Authorization applies only to the requested operations and displays.
+# Helper extraction, consolidation, dependency work, repairs and refactoring
+# do not authorize a redesign. Separate data acquisition from presentation.
+# Preserve established wording, capitalization, semantic and theme colors,
+# arrows and eye pulls, line breaks, stacked layouts, spacing, indentation,
+# alignment, units, prompts, navigation and behavior outside approved changes.
+# Identify the authoritative existing display before consolidating helpers.
+# If implementations differ and authority is unclear, flag the difference
+# for review. Propose unrelated improvements separately for approval.
+# Compare before and after output at affected callers, including raw ANSI
+# sequences and visible layout. Audit every diff hunk against approved scope.
+# Revert unauthorized collateral changes before release.
+#
 # REUSE FIRST: Search existing infrastructure before creating new code.
 # PRESERVE: Established behavior, interfaces, colors, and safety checks.
 # PRESENTATION: Preserve Factory's established rich color styling;
@@ -47,6 +61,30 @@ FACTORY_VERSION="V245.24"
 #             not merely the successful operation of the new feature.
 # RELEASE: Perform syntax and relevant functional checks; document
 #          what was tested, what was not, and any remaining risks.
+#
+# TWO-PASS DEVELOPMENT / RELEASE PROOFREADING
+# PASS 1 - FUNCTIONAL DEVELOPMENT: Implement only the approved scope.
+# Reuse established helpers, complete functional tests, and produce the
+# candidate script, incremental diff, and draft release manifest.
+#
+# PASS 2 - PRESENTATION AND CODE PROOFREADING: Review the candidate in a
+# separate pass after development and before delivery. Use an independent
+# reviewer when available; otherwise conduct and document a distinct review.
+# Read these rules, the previous script, the supplied diffs and manifests,
+# and the final candidate diff. Account for every changed hunk.
+# Compare affected displays against the last approved presentation, including
+# earlier known-good versions when the immediate baseline contains drift.
+# Verify actual output at affected callers, including Classic and alternate
+# color themes, semantic warning colors, twistable colors, contrasting labels
+# and values, units, arrows, alignment, spacing, menus and return paths.
+# Preserve functional behavior and safety checks outside the approved scope.
+# For an unrelated design improvement, show the current and proposed layouts
+# and explain the practical benefit. Obtain approval before implementing it.
+# Release only after functional and presentation checks pass; correct
+# unauthorized collateral changes and recheck the final diff. Disclose test
+# limits and record any inherited defects agreed for later correction.
+# Record both review results in the manifest and deliver the full script,
+# incremental diff and manifest using direct download links.
 # ======================================================================
 
 # -----------------------------------------------------------------------------------------
@@ -190,6 +228,11 @@ FACTORY_VERSION="V245.24"
 set -euo pipefail
 IFS=$'\n\t'
 shopt -s nullglob
+
+# Keep the existing screen transitions usable on a minimal terminal.
+if ! command -v clear >/dev/null || [[ -z ${TERM:-} || $TERM == dumb ]]; then
+    clear() { printf '\n'; }
+fi
 
 # #MARKER: TERMINAL STATE GUARD / NONINTERACTIVE WORKERS
 # Restore the exact launch settings, not a generic stty sane reset.
@@ -355,7 +398,7 @@ detect_operating_mode() {
 	if (( HOME_WAS_OVERRIDDEN == 1 )); then
 		OPERATING_MODE="OVERRIDE"
 	elif [[ "$home_real" == "$script_real" ]]; then
-		if [[ "$(basename "$home_real")" == "TOOLBOX" ]]; then
+		if [[ "$(basename -- "$home_real")" == "TOOLBOX" ]]; then
 			OPERATING_MODE="PORTABLE_TOOLBOX"
 		else
 			OPERATING_MODE="STANDALONE"
@@ -873,8 +916,8 @@ factory_conf_set_many() {
 	config_dir="$(dirname -- "$config_file")"
 	mkdir -p -- "$config_dir"
 
-	temp_file="$(mktemp "${config_file}.tmp.XXXXXX")" || return 1
-	updates_file="$(mktemp "${config_file}.updates.XXXXXX")" || {
+	temp_file="$(mktemp -- "${config_file}.tmp.XXXXXX")" || return 1
+	updates_file="$(mktemp -- "${config_file}.updates.XXXXXX")" || {
 		rm -f -- "$temp_file"
 		return 1
 	}
@@ -983,10 +1026,10 @@ SMARTCUT_SESSION_CONFIG_FILE="$FACTORY_CONFIG_FILE"
 smartcut_save_sticky_session() {
 	factory_conf_set_many \
 		INTRO_SCAN_START "${INTRO_SCAN_START:-${DEFAULT_SCAN_START:-30}}" \
-		INTRO_MAX_SCAN "${INTRO_MAX_SCAN:-${DEFAULT_MAX_SCAN:-601}}" \
+		INTRO_SCAN_DEPTH_PAD_SECONDS "${INTRO_SCAN_DEPTH_PAD_SECONDS:-0}" \
 		INTRO_HASH_DIFF "${INTRO_HASH_DIFF:-${DEFAULT_HASH_DIFF:-16}}" \
 		INTRO_STEP_SIZE "${INTRO_STEP_SIZE:-1}" \
-		INTRO_ANCHOR_SECONDS "${INTRO_ANCHOR_SECONDS:-3,5,7}" \
+		INTRO_ANCHOR_SECONDS "${INTRO_ANCHOR_SECONDS:-auto}" \
 		INTRO_HASH_MODE "${INTRO_HASH_MODE:-phash}" \
 		OUTRO_TAIL_SCAN_SECONDS "${OUTRO_TAIL_SCAN_SECONDS:-auto}" \
 		OUTRO_TAIL_SCAN_PAD_SECONDS "${OUTRO_TAIL_SCAN_PAD_SECONDS:-10}" \
@@ -994,7 +1037,7 @@ smartcut_save_sticky_session() {
 		OUTRO_TAIL_SCAN_MAX_SECONDS "${OUTRO_TAIL_SCAN_MAX_SECONDS:-160}" \
 		OUTRO_HASH_DIFF "${OUTRO_HASH_DIFF:-${DEFAULT_HASH_DIFF:-16}}" \
 		OUTRO_STEP_SIZE "${OUTRO_STEP_SIZE:-1}" \
-		OUTRO_ANCHOR_SECONDS "${OUTRO_ANCHOR_SECONDS:-8,12,16}" \
+		OUTRO_ANCHOR_SECONDS "${OUTRO_ANCHOR_SECONDS:-auto}" \
 		OUTRO_HASH_MODE "${OUTRO_HASH_MODE:-dhash}" \
 		TIP_TRIM_SECONDS "${TIP_TRIM_SECONDS:-0}" \
 		TAIL_TRIM_SECONDS "${TAIL_TRIM_SECONDS:-0}" \
@@ -1032,9 +1075,8 @@ ARCHIVE_TMPDIR=""
 # ------------------ DEFAULTS ------------------
 DEFAULT_SCAN_START=30
 DEFAULT_HASH_DIFF=16
-DEFAULT_MAX_SCAN=601
 STEP_SIZE="${STEP_SIZE:-1}"
-ANCHOR_SECONDS="${ANCHOR_SECONDS:-3,5,7}"
+ANCHOR_SECONDS="${ANCHOR_SECONDS:-auto}"
 DEFAULT_BLACK_DURATION=0.5
 DEFAULT_BLACK_PIXTH=0.10
 
@@ -1160,7 +1202,7 @@ factory_template_map_path() {
 
 	[[ -z "$p" ]] && return 0
 
-	base="$(basename "$p")"
+	base="$(basename -- "$p")"
 
 	case "$p" in
 		"${INTRO_TEMPLATE_DIR:-${FACTORY_HOME}/intro_template}"/*)
@@ -1264,8 +1306,8 @@ resolve_intro_template_authority() {
 	local toolbox_real=""
 	local work_real=""
 
-	toolbox_real="$(realpath -m "$toolbox_dir" 2>/dev/null || printf '%s\n' "$toolbox_dir")"
-	work_real="$(realpath -m "$work_dir" 2>/dev/null || printf '%s\n' "$work_dir")"
+	toolbox_real="$(realpath -m -- "$toolbox_dir" 2>/dev/null || printf '%s\n' "$toolbox_dir")"
+	work_real="$(realpath -m -- "$work_dir" 2>/dev/null || printf '%s\n' "$work_dir")"
 
 	# Honor the existing explicit override before testing the default locations.
 	if [[ -n "${INTRO_TEMPLATE_DIR_USER_OVERRIDE:-}" ]]; then
@@ -1359,13 +1401,22 @@ resolve_intro_template_authority() {
 				while IFS= read -r -d '' asset; do assets+=("$asset"); done < <(
 					find -H "$work_dir" -maxdepth 1 \( -type f -o -type l \) \( -iname 'intro*.mkv' -o -iname 'outro*.mkv' -o -iname 'intro*.fingerprint.txt' -o -iname 'intro*.audiofp.csv' \) -print0
 				)
+                local -A import_names=()
+                local import_key
 				for asset in "${assets[@]}"; do
 					target="$toolbox_dir/${asset##*/}"
 					if [[ -L "$asset" ]]; then
 						echo -e "${YE} = = > Linked Template Requires Manual Import; Nothing Moved:${NC} ${YELLOW}$asset${NC}"
 						return 1
 					fi
-					if [[ -e "$target" || -L "$target" ]]; then
+                    factory_media_input "$asset" || return 1
+                    import_key="$(factory_paths key "$target")" || return 1
+                    if [[ -n ${import_names[$import_key]:-} ]]; then
+                        echo -e "${YE} = = > Duplicate template destination. Nothing moved.${NC}"
+                        return 1
+                    fi
+                    import_names[$import_key]=1
+					if factory_occupied "$target"; then
 						echo -e "${YE} = = > Template Import Collision; Nothing Moved:${NC} ${YELLOW}$target${NC}"
 						return 1
 					fi
@@ -1373,7 +1424,7 @@ resolve_intro_template_authority() {
 				(( ${#assets[@]} > 0 )) || return 1
 				mkdir -p -- "$toolbox_dir" || return 1
 				for asset in "${assets[@]}"; do
-					if ! mv -n -- "$asset" "$toolbox_dir/" || [[ -e "$asset" || -L "$asset" ]]; then
+					if ! factory_move "$asset" "$toolbox_dir/${asset##*/}" || [[ -e "$asset" || -L "$asset" ]]; then
 						echo -e "${REB} = = > Template Import Incomplete; Inspect Both Repositories.${NC}"
 						return 1
 					fi
@@ -1448,30 +1499,14 @@ archive_rescued_source_file() {
 	}
 
 	target_dir="$run_dir"
-	mkdir -p "$target_dir"
+	mkdir -p -- "$target_dir"
 
-	base="$(basename "$src")"
+	base="$(basename -- "$src")"
 	target="$target_dir/$base"
 
-	if [[ -e "$target" ]]; then
-		stem="${base%.*}"
-		ext="${base##*.}"
-
-		if [[ "$stem" == "$ext" ]]; then
-			ext=""
-		else
-			ext=".$ext"
-		fi
-
-		n=1
-		while [[ -e "$target_dir/${stem}_$n${ext}" ]]; do
-			((n+=1)) || :
-		done
-
-		target="$target_dir/${stem}_$n${ext}"
-	fi
-
-	mv -- "$src" "$target"
+    factory_media_input "$src" || return 1
+    target="$(next_available_output_path "$target")" || return 1
+    factory_move "$src" "$target" || return 1
 
 	echo -e "${CYAN} = = > Archived Rescued Source:${NC} ${YELLOW}$src${NC}"
 	echo -e "${CYAN} = = > RESCUED Location:${NC} ${GREEN}$target${NC}"
@@ -1576,12 +1611,25 @@ strip_workflow_prefixes() {
 	printf '%s\n' "$name"
 }
 
+# Some tools parse flags after a path. Disambiguate the operand only at
+# the tool boundary so the original name remains stable for maps and plans.
+factory_mkvpropedit() {
+    local operand="$1"
+    shift
+    [[ $operand == -* || $operand == @* ]] && operand="./$operand"
+    mkvpropedit "$operand" "$@"
+}
+
 build_stage_output_name() {
 	local stage_prefix="$1"
 	local src="$2"
-	local clean
-
-	clean="$(strip_workflow_prefixes "$(basename "$src")")"
+	local base clean
+	if ! base="$(basename -- "$src")" ||
+	   ! clean="$(strip_workflow_prefixes "$base")" ||
+	   [[ -z "${clean%.*}" || "$clean" == */* ]]; then
+		printf '%s = = > Cannot Build Stage Filename For %q%s\n' "$REB" "$src" "$NC" >&2
+		return 1
+	fi
 
 	printf '%s_%s\n' "$stage_prefix" "$clean"
 }
@@ -1596,30 +1644,14 @@ stage_archive_file() {
 	init_oem_run_dir >/dev/null
 	run_dir="$OEM_RUN_DIR"
 	stage_dir="$run_dir/$stage"
-	mkdir -p "$stage_dir"
+	mkdir -p -- "$stage_dir"
 
-	base="$(basename "$src")"
+	base="$(basename -- "$src")"
 	target="$stage_dir/$base"
 
-	if [[ -e "$target" ]]; then
-		stem="${base%.*}"
-		ext="${base##*.}"
-
-		if [[ "$stem" == "$ext" ]]; then
-			ext=""
-		else
-			ext=".$ext"
-		fi
-
-		n=1
-		while [[ -e "$stage_dir/${stem}_$n${ext}" ]]; do
-			((n+=1)) || :
-		done
-
-		target="$stage_dir/${stem}_$n${ext}"
-	fi
-
-	mv -- "$src" "$target"
+    factory_media_input "$src" || return 1
+    target="$(next_available_output_path "$target")" || return 1
+    factory_move "$src" "$target" || return 1
 
 	echo -e "${CYAN} = = > Archived Previous Stage File:${NC} ${YELLOW}$src${NC}"
 	echo -e "${CYAN} = = > OEM Location:${NC} ${GREEN}$target${NC}"
@@ -1631,7 +1663,7 @@ prepare_stage_output_path() {
 	local prefix="$3"
 	local out
 
-	out="$(build_stage_output_name "$prefix" "$src")"
+	out="$(build_stage_output_name "$prefix" "$src")" || return 1
 
 	stage_archive_file "$src" "$stage"
 
@@ -1672,6 +1704,11 @@ fmax0() { echo "scale=3; if(($1)<0) 0 else ($1)" | bc; }
 # #MARKER: TIME / PARSE HELPERS THIS IS A GROUP TITLE NOT AN INDIVIDUAL ONE
 # =========================================================================================
 
+smc_time_entry_guidance() {
+	echo -e "${YE} = = > Example: ${GREEN}24.5 = 24.5 Seconds, But 2.20 = 2 Minutes 20 Seconds.${NC}"
+	echo -e "${YE} = = > For Fractional Seconds After Minutes Use Colon Format:${GREEN} 2:20.5 = 2 Minutes 20.5 Seconds.${NC}"
+}
+
 smc_explain_cut_plan() {
 	local cut_args="$1"
 	local token n=0
@@ -1681,8 +1718,7 @@ smc_explain_cut_plan() {
 	echo -e "${CYAN}              SMARTCUT CUT PLAN REVIEW          ${NC}"
 	echo -e "${CYAN}================================================${NC}"
 	echo -e "${YE} = = >     ${CYAN}= = = = = = ${NC}${YELLOW}Review Decimal Points Carefully ${CYAN}= = = = = = ${NC}"
-	echo -e "${YE} = = > Example: ${GREEN}24.5 = 24.5 Seconds, But 2.20 = 2 Minutes 20 Seconds.${NC}"
-	echo -e "${YE} = = > For Fractional Seconds After Minutes Use Colon Format:${GREEN} 2:20.5 = 2 Minutes 20.5 Seconds.${NC}"
+	smc_time_entry_guidance
 	echo
 	echo -e "${CYAN} = = > Raw Cut Plan:${NC} ${YELLOW}$cut_args${NC}"
 	echo
@@ -2406,9 +2442,9 @@ rekey_process_with_rolling_crf() {
 	fi
 
 	try1_crf="$starting_crf"
-	out1="REKEY_$(basename "${src%.*}").mkv"
+	out1="REKEY_$(basename -- "${src%.*}").mkv"
 
-	rm -f -- "$out1"
+    factory_require_vacant "$out1" || return 1
 	if ! normalize_cut_friendly_file "$src" "$try1_crf"; then
 		rm -f -- "$out1"
 		return 1
@@ -2434,7 +2470,7 @@ rekey_process_with_rolling_crf() {
 	fi
 
 	out2="${out1%.mkv}.try2.mkv"
-	rm -f -- "$out2"
+    out2="$(next_available_output_path "$out2")" || return 1
 
 	if ! normalize_cut_friendly_file "$src" "$try2_crf" "$out2"; then
 		rm -f -- "$out2"
@@ -2455,7 +2491,7 @@ rekey_process_with_rolling_crf() {
 
 	if [[ "$winner" == "2" ]]; then
 		rm -f -- "$out1"
-		mv -f -- "$out2" "$out1"
+        factory_move "$out2" "$out1" || return 1
 		printf '%s|%s|%s|%s|%s|%s\n' \
 			"$try2_crf" "$out1" "$bucket2" "$delta2" "$orig_size" "$new_size2"
 		return 0
@@ -2660,8 +2696,8 @@ run_batch_normalizer_adaptive() {
 		echo -e "${CYAN} = = > Starting Rolling CRF:${NC} ${YELLOW}$rolling_crf${NC}"
 		echo -e "${CYAN}==========================================================${NC}"
 
-		if [[ -e "REKEY_$(basename "${f%.*}").mkv" ]] && media_verify_output "$f" "REKEY_$(basename "${f%.*}").mkv"; then
-			echo -e "${YELLOW} = = > Skip Existing Rebuilt File:${NC} ${GREEN}REKEY_$(basename "${f%.*}").mkv${NC}"
+		if [[ -e "REKEY_$(basename -- "${f%.*}").mkv" ]] && media_verify_output "$f" "REKEY_$(basename -- "${f%.*}").mkv"; then
+			echo -e "${YELLOW} = = > Skip Existing Rebuilt File:${NC} ${GREEN}REKEY_$(basename -- "${f%.*}").mkv${NC}"
 			echo
 			((skip_count+=1)) || :
 			continue
@@ -2757,10 +2793,10 @@ run_batch_normalizer_throughput_worker() {
 
 	status_file="${status_dir}/${slot_id}.status"
 	if [[ "$policy" == "COMPAT" ]]; then
-		out="COMPAT_$(basename "${src%.*}").mkv"
+		out="COMPAT_$(basename -- "${src%.*}").mkv"
 		# Never overwrite, truncate or remove an existing compatibility output.
 		# A valid completed conversion may be skipped; a conflict is a FAIL.
-		if [[ -e "$out" || -L "$out" ]]; then
+		if factory_occupied "$out"; then
 			if compatibility_output_verified "$src" "$out"; then
 				printf '%s|%s|%s\n' "SKIP" "$src" "$out" > "$status_file"
 				return 0
@@ -2777,7 +2813,7 @@ run_batch_normalizer_throughput_worker() {
 	fi
 
 	# Original REKEY path unchanged: safe cached skip and short-GOP builder.
-	out="REKEY_$(basename "${src%.*}").mkv"
+	out="REKEY_$(basename -- "${src%.*}").mkv"
 	if [[ -e "$out" ]] && media_verify_output "$src" "$out"; then
 		printf '%s|%s|%s\n' "SKIP" "$src" "$out" > "$status_file"
 		return 0
@@ -2912,7 +2948,7 @@ run_batch_normalizer_throughput() {
 			# one-file display, without resetting their calling-shell values.
 			local PROGRESS_DONE_COUNT=0 PROGRESS_TOTAL_SECONDS=0 PROGRESS_TOTAL_FILES=0
 			local PROGRESS_CURRENT_INDEX=0 PROGRESS_LAST_ELAPSED=0
-			if ! run_with_progress "Compatibility Convert: $(basename "$f")" \
+			if ! run_with_progress "Compatibility Convert: $(basename -- "$f")" \
 				run_batch_normalizer_throughput_timed_worker "$f" "$batch_rekey_crf" "$status_dir" "$slot_id" "$policy" \
 				|| [[ ! -s "$status_dir/$slot_id.status" ]]; then
 				# Preserve the existing summary contract even if the worker exits
@@ -3043,6 +3079,7 @@ media_pick_video_file() {
 
 	shopt -s nullglob nocaseglob
 	files=(*.{mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv,lrv})
+    factory_filter_media files
 	shopt -u nullglob nocaseglob
 
 	(( ${#files[@]} > 0 )) || {
@@ -3050,7 +3087,7 @@ media_pick_video_file() {
 		return 1
 	}
 
-	mapfile -t files < <(printf '%s\n' "${files[@]}" | LC_ALL=C sort -fV)
+	mapfile -d '' -t files < <(printf '%s\0' "${files[@]}" | LC_ALL=C sort -zfV)
 
 	echo
 	echo -e "${CYAN} = = > ${label}:${NC}"
@@ -3064,7 +3101,8 @@ media_pick_video_file() {
 	prompt_read " = = > Select File [number | 0.=cancel]: " choice
 	choice="${choice//[[:space:]]/}"
 	is_exit_token "$choice" && return 1
-	[[ "$choice" =~ ^[0-9]+$ ]] || return 1
+	[[ "$choice" =~ ^[0-9]{1,7}$ ]] || return 1
+    choice=$((10#$choice))
 	(( choice >= 1 && choice <= ${#files[@]} )) || return 1
 	_out_ref="${files[choice-1]}"
 }
@@ -3077,6 +3115,7 @@ media_pick_audio_file() {
 
 	shopt -s nullglob nocaseglob
 	files=(*.{wav,flac,mp3,aac,m4a,ac3,eac3,dts,opus,ogg,oga,mka,wma,aiff,aif,alac,thd})
+    factory_filter_media files
 	shopt -u nullglob nocaseglob
 
 	(( ${#files[@]} > 0 )) || {
@@ -3105,7 +3144,7 @@ media_pick_audio_file() {
 
 media_audio_stream_count() {
 	local file="$1"
-	ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$file" 2>/dev/null | awk 'NF{c++} END{print c+0}'
+	ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 -- "$file" 2>/dev/null | awk 'NF{c++} END{print c+0}'
 }
 
 media_show_audio_streams() {
@@ -3128,7 +3167,7 @@ media_show_audio_streams() {
 
 	ffprobe -v error -select_streams a \
 		-show_entries stream=index,codec_name,channels,channel_layout,bit_rate:stream_tags=language,title:stream_disposition=default \
-		-of compact=p=0:nk=0 "$file" 2>/dev/null | awk -v Y="$YELLOW" -v W="$BW" -v N="$NC" '{printf "%s = = > %d) %s%s%s\n", Y, NR, W, $0, N}'
+		-of compact=p=0:nk=0 -- "$file" 2>/dev/null | awk -v Y="$YELLOW" -v W="$BW" -v N="$NC" '{printf "%s = = > %d) %s%s%s\n", Y, NR, W, $0, N}'
 	echo
 }
 
@@ -3188,19 +3227,21 @@ run_media_audio_extract() {
 	case "$mode" in
 		1)
 			media_choose_audio_track "$file" track || return 0
-			codec="$(ffprobe -v error -select_streams "a:$track" -show_entries stream=codec_name -of csv=p=0 "$file" 2>/dev/null | head -n1)"
+			codec="$(ffprobe -v error -select_streams "a:$track" -show_entries stream=codec_name -of csv=p=0 -- "$file" 2>/dev/null | head -n1)"
 			ext="$(media_audio_extract_extension "$codec")"
 			out="${stem}.audio$((track+1)).${ext}"
-			ffmpeg -nostdin -hide_banner -loglevel error -y -i "$file" -map "0:a:$track" -vn -sn -dn -c:a copy "$out" && \
+    factory_require_vacant "$out" || return 0
+			ffmpeg -nostdin -hide_banner -loglevel error -n -i "$file" -map "0:a:$track" -vn -sn -dn -c:a copy "$out" && \
 				echo -e "${GR} = = > Extracted:${NC} ${GREEN}$out${NC}" || \
 				echo -e "${REB} = = > Audio Extraction Failed.${NC}"
 			;;
 		2)
 			for ((i=0; i<count; i++)); do
-				codec="$(ffprobe -v error -select_streams "a:$i" -show_entries stream=codec_name -of csv=p=0 "$file" 2>/dev/null | head -n1)"
+				codec="$(ffprobe -v error -select_streams "a:$i" -show_entries stream=codec_name -of csv=p=0 -- "$file" 2>/dev/null | head -n1)"
 				ext="$(media_audio_extract_extension "$codec")"
 				out="${stem}.audio$((i+1)).${ext}"
-				if ffmpeg -nostdin -hide_banner -loglevel error -y -i "$file" -map "0:a:$i" -vn -sn -dn -c:a copy "$out"; then
+    factory_require_vacant "$out" || continue
+				if ffmpeg -nostdin -hide_banner -loglevel error -n -i "$file" -map "0:a:$i" -vn -sn -dn -c:a copy "$out"; then
 					echo -e "${GR} = = > Extracted:${NC} ${GREEN}$out${NC}"
 				else
 					echo -e "${REB} = = > Failed:${NC} ${YELLOW}audio track $((i+1))${NC}"
@@ -3233,6 +3274,7 @@ run_media_audio_replace() {
 	media_read_optional_offset offset || { pause; return 0; }
 	stem="${video%.*}"
 	out="MEDIAEDIT_${stem}.mkv"
+    factory_require_vacant "$out" || return 0
 
 	echo
 	factory_filename_line "${CYAN} = = > Video:${NC} " "$video"
@@ -3244,7 +3286,7 @@ run_media_audio_replace() {
 	ask_yes_no " = = > Proceed? (y/n or 1/2): " || return 0
 
 	factory_notice_mkv_data_exclusion "$video"
-	if ffmpeg -nostdin -hide_banner -loglevel error -y \
+	if ffmpeg -nostdin -hide_banner -loglevel error -n \
 		-i "$video" -itsoffset "$offset" -i "$audio" \
 		-map 0 -map '-0:d?' -map "-0:a:$track" -map 1:a:0 \
 		-map_metadata 0 -map_chapters 0 -c copy "$out" && media_verify_output "$video" "$out" skip 2 all 0; then
@@ -3267,9 +3309,10 @@ run_media_audio_add() {
 	if ask_yes_no " = = > Make Added Track Default? (y/n or 1/2): "; then default_flag=1; fi
 	stem="${video%.*}"
 	out="MEDIAEDIT_${stem}.mkv"
+    factory_require_vacant "$out" || return 0
 
 	factory_notice_mkv_data_exclusion "$video"
-	if ffmpeg -nostdin -hide_banner -loglevel error -y \
+	if ffmpeg -nostdin -hide_banner -loglevel error -n \
 		-i "$video" -itsoffset "$offset" -i "$audio" \
 		-map 0 -map '-0:d?' -map 1:a:0 -map_metadata 0 -map_chapters 0 -c copy \
 		-metadata:s:a:"$(media_audio_stream_count "$video")" language="$lang" \
@@ -3306,11 +3349,12 @@ run_media_audio_remove() {
 
 	stem="${video%.*}"
 	out="MEDIAEDIT_${stem}.mkv"
+    factory_require_vacant "$out" || return 0
 	factory_notice_mkv_data_exclusion "$video"
 	maps=(-map 0 -map '-0:d?')
 	for idx in "${!remove[@]}"; do maps+=(-map "-0:a:$idx"); done
 
-	if ffmpeg -nostdin -hide_banner -loglevel error -y -i "$video" "${maps[@]}" -map_metadata 0 -map_chapters 0 -c copy "$out" && media_verify_output "$video" "$out" source 2 all "-${#remove[@]}"; then
+	if ffmpeg -nostdin -hide_banner -loglevel error -n -i "$video" "${maps[@]}" -map_metadata 0 -map_chapters 0 -c copy "$out" && media_verify_output "$video" "$out" source 2 all "-${#remove[@]}"; then
 		echo -e "${GR} = = > Audio Track(s) Removed:${NC} ${GREEN}$out${NC}"
 	else
 		rm -f -- "$out"
@@ -3713,11 +3757,11 @@ audiolevel_build_video() {
 	count="$(media_audio_stream_count "$video")"
 	(( count > 0 && track >= 0 && track < count )) || return 1
 
-	lang="$(ffprobe -v error -select_streams "a:$track" -show_entries stream_tags=language -of default=nw=1:nk=1 "$video" 2>/dev/null | head -n1)"
-	title="$(ffprobe -v error -select_streams "a:$track" -show_entries stream_tags=title -of default=nw=1:nk=1 "$video" 2>/dev/null | head -n1)"
-	default_disposition="$(ffprobe -v error -select_streams "a:$track" -show_entries stream_disposition=default -of default=nw=1:nk=1 "$video" 2>/dev/null | head -n1)"
+	lang="$(ffprobe -v error -select_streams "a:$track" -show_entries stream_tags=language -of default=nw=1:nk=1 -- "$video" 2>/dev/null | head -n1)"
+	title="$(ffprobe -v error -select_streams "a:$track" -show_entries stream_tags=title -of default=nw=1:nk=1 -- "$video" 2>/dev/null | head -n1)"
+	default_disposition="$(ffprobe -v error -select_streams "a:$track" -show_entries stream_disposition=default -of default=nw=1:nk=1 -- "$video" 2>/dev/null | head -n1)"
 
-	cmd=(ffmpeg -hide_banner -nostdin -nostats -loglevel error -y -i "$video" \
+	cmd=(ffmpeg -hide_banner -nostdin -nostats -loglevel error -n -i "$video" \
 		-filter_complex "[0:a:${track}]${filter}[leveled]" \
 		-map "0:v?" )
 
@@ -3749,7 +3793,7 @@ audiolevel_build_standalone() {
 	shift 3
 	local -a codec_args=("$@")
 
-	ffmpeg -hide_banner -nostdin -nostats -loglevel error -y \
+	ffmpeg -hide_banner -nostdin -nostats -loglevel error -n \
 		-i "$audio" -map 0:a:0 -map_metadata 0 \
 		-af "$filter" "${codec_args[@]}" "$out"
 }
@@ -3827,9 +3871,10 @@ run_audiolevel_video() {
 		*) echo -e "${REB} = = > Invalid Selection.${NC}"; pause; return 0 ;;
 	esac
 
-	clean="$(strip_workflow_prefixes "$(basename "$video")")"
+	clean="$(strip_workflow_prefixes "$(basename -- "$video")")"
 	clean="${clean%.*}"
 	out="AUDIOLEVEL_${tag}_${clean}.mkv"
+    factory_require_vacant "$out" || return 0
 
 	echo
 	factory_filename_line "${CYAN} = = > Source:${NC} " "$video"
@@ -3839,7 +3884,7 @@ run_audiolevel_video() {
 	echo -e "${YE} = = > Only The Selected Audio Track Is Rebuilt To AAC 256k.${NC}"
 	(( recommended_flow == 1 )) || ask_yes_no " = = > Proceed? (y/n or 1/2): " || return 0
 
-	rm -f -- "$out"
+    factory_require_vacant "$out" || return 0
 	if audiolevel_build_video "$video" "$track" "$filter" "$out" && [[ -s "$out" ]]; then
 		echo -e "${GR} = = > AUDIO LEVEL OUTPUT CREATED:${NC} ${GREEN}$out${NC}"
 		echo
@@ -3932,16 +3977,17 @@ run_audiolevel_standalone() {
 	esac
 
 	audiolevel_standalone_codec_args "$audio" ext codec_args
-	stem="$(basename "${audio%.*}")"
+	stem="$(basename -- "${audio%.*}")"
 	stem="${stem#AUDIOLEVEL_}"
 	out="AUDIOLEVEL_${tag}_${stem}.${ext}"
+    factory_require_vacant "$out" || return 0
 
 	echo
 	factory_filename_line "${CYAN} = = > Source:${NC} " "$audio"
 	factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
 	(( recommended_flow == 1 )) || ask_yes_no " = = > Proceed? (y/n or 1/2): " || return 0
 
-	rm -f -- "$out"
+    factory_require_vacant "$out" || return 0
 	if audiolevel_build_standalone "$audio" "$filter" "$out" "${codec_args[@]}" && [[ -s "$out" ]]; then
 		echo -e "${GR} = = > AUDIO LEVEL OUTPUT CREATED:${NC} ${GREEN}$out${NC}"
 		echo -e "${YE} = = > Original Standalone Audio Remains In Place.${NC}"
@@ -3994,8 +4040,8 @@ playlist_select_file() {
 playlist_media_kind() {
 	local file="$1"
 	local video_count audio_count
-	video_count="$(ffprobe -v error -select_streams v -show_entries stream=index -of csv=p=0 "$file" 2>/dev/null | wc -l)"
-	audio_count="$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$file" 2>/dev/null | wc -l)"
+	video_count="$(ffprobe -v error -select_streams v -show_entries stream=index -of csv=p=0 -- "$file" 2>/dev/null | wc -l)"
+	audio_count="$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 -- "$file" 2>/dev/null | wc -l)"
 	if (( audio_count < 1 )); then
 		printf '%s\n' 'UNSUPPORTED'
 	elif (( video_count > 0 )); then
@@ -4132,7 +4178,7 @@ playlist_loudness_scan() {
 	local line entry path kind metrics rec integrated true_peak lra threshold correction verdict action
 	local index=0
 
-	mkdir -p "$run_dir"
+	mkdir -p -- "$run_dir"
 	printf '%s\n' 'INDEX|PLAYLIST_ENTRY|RESOLVED_PATH|MEDIA_KIND|STATUS|INTEGRATED_LUFS|TRUE_PEAK_DBTP|LRA_LU|THRESHOLD_LUFS|TARGET_LUFS|TARGET_LABEL|ESTIMATED_CHANGE_DB|VERDICT|RECOMMENDED_ACTION|APPROVED|RESULT|OUTPUT_PATH|NOTES' > "$scan_report_file"
 
 	PROGRESS_TOTAL_FILES="$(awk 'BEGIN{n=0} /^[[:space:]]*($|#)/{next} {n++} END{print n}' "$playlist")"
@@ -4167,7 +4213,7 @@ playlist_loudness_scan() {
 			continue
 		fi
 
-		metrics="$(run_with_progress "Playlist Audio Scan [$index/$PROGRESS_TOTAL_FILES]: $(basename "$path")" playlist_loudness_measure "$path" 0)" || metrics=""
+		metrics="$(run_with_progress "Playlist Audio Scan [$index/$PROGRESS_TOTAL_FILES]: $(basename -- "$path")" playlist_loudness_measure "$path" 0)" || metrics=""
 		if [[ -z "$metrics" ]]; then
 			printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
 				"$index" "$entry" "$path" "$kind" 'MEASURE_FAILED' '' '' '' '' "$target" "$target_label" '' '' 'SKIP' 'NO' 'NOT_RUN' '' 'measurement failed' >> "$scan_report_file"
@@ -4189,8 +4235,8 @@ playlist_loudness_output_path() {
 	local kind="$2"
 	local target="$3"
 	local dir base stem ext tag
-	dir="$(dirname "$source")"
-	base="$(basename "$source")"
+	dir="$(dirname -- "$source")"
+	base="$(basename -- "$source")"
 	tag="LUFS$(audiolevel_safe_tag "$target")"
 	if [[ "$kind" == 'VIDEO' ]]; then
 		stem="${base%.*}"
@@ -4240,14 +4286,14 @@ playlist_loudness_execute() {
 			continue
 		}
 		out="$(playlist_loudness_output_path "$path" "$kind" "$target")"
-		if [[ -e "$out" ]]; then
+		if factory_occupied "$out"; then
 			printf '%s|%s|NORMALIZE|%s|SKIPPED_OUTPUT_EXISTS|%s|output already exists\n' "$index" "$path" "$target" "$out" >> "$exec_log"
 			((skipped+=1)) || :
 			continue
 		fi
 
 		if [[ "$kind" == 'VIDEO' ]]; then
-			if run_with_progress "Playlist Normalize [$PROGRESS_CURRENT_INDEX/$PROGRESS_TOTAL_FILES]: $(basename "$path")" audiolevel_build_video "$path" 0 "$filter" "$out" && [[ -s "$out" ]]; then
+			if run_with_progress "Playlist Normalize [$PROGRESS_CURRENT_INDEX/$PROGRESS_TOTAL_FILES]: $(basename -- "$path")" audiolevel_build_video "$path" 0 "$filter" "$out" && [[ -s "$out" ]]; then
 				printf '%s|%s|NORMALIZE|%s|CREATED|%s|video copied; audio track 1 rebuilt\n' "$index" "$path" "$target" "$out" >> "$exec_log"
 				((done_count+=1)) || :
 			else
@@ -4260,7 +4306,8 @@ playlist_loudness_execute() {
 			audiolevel_standalone_codec_args "$path" ext codec_args
 			# Rebuild the output suffix from the codec decision, not merely the source suffix.
 			out="${out%.*}.${ext}"
-			if run_with_progress "Playlist Normalize [$PROGRESS_CURRENT_INDEX/$PROGRESS_TOTAL_FILES]: $(basename "$path")" audiolevel_build_standalone "$path" "$filter" "$out" "${codec_args[@]}" && [[ -s "$out" ]]; then
+    factory_require_vacant "$out" || continue
+			if run_with_progress "Playlist Normalize [$PROGRESS_CURRENT_INDEX/$PROGRESS_TOTAL_FILES]: $(basename -- "$path")" audiolevel_build_standalone "$path" "$filter" "$out" "${codec_args[@]}" && [[ -s "$out" ]]; then
 				printf '%s|%s|NORMALIZE|%s|CREATED|%s|standalone audio rebuilt\n' "$index" "$path" "$target" "$out" >> "$exec_log"
 				((done_count+=1)) || :
 			else
@@ -4311,7 +4358,7 @@ run_playlist_loudness_group() {
 		*) return 0 ;;
 	esac
 
-	run_dir="./AUDIOLEVEL_PLAYLIST_REPORTS/$(date '+%Y-%m-%d_%H-%M-%S')_$(basename "${playlist%.*}")"
+	run_dir="./AUDIOLEVEL_PLAYLIST_REPORTS/$(date '+%Y-%m-%d_%H-%M-%S')_$(basename -- "${playlist%.*}")"
 	playlist_loudness_scan "$playlist" "$target" "$target_label" "$run_dir" report_file
 	[[ -f "$report_file" ]] || { echo -e "${REB} = = > Playlist Report Was Not Created.${NC}"; pause; return 0; }
 
@@ -4329,7 +4376,7 @@ run_playlist_loudness_group() {
 			1) scope='ALL' ;;
 			2) scope='CLIPPING' ;;
 			3) less "$report_file"; continue ;;
-			4|0|q|Q) return 0 ;;
+			4|0.|q|Q) return 0 ;;
 			*) echo -e "${REB} = = > Invalid Selection.${NC}"; continue ;;
 		esac
 
@@ -4429,6 +4476,10 @@ try:
         for i,p in enumerate(files,1):
             issues=[]; info=[]; tracks=[]
             try:
+                if p.stat().st_size == 0:
+                    counts['empty'] += 1
+                    emit(' = = > [SKIP EMPTY FILE] '+clean(p.name),Y)
+                    continue
                 tracks=audio(probe(p))
                 langs=[lang(tag(s,'language')) for s in tracks]
                 defaults=[j for j,s in enumerate(tracks) if default(s)]
@@ -4457,7 +4508,7 @@ try:
             if i%10==0 or i==len(files): print(f'{C} = = > Audio Audit Progress:{N} {Y}{i}/{len(files)}{N}',file=sys.stderr,flush=True)
         emit(''); emit('==========================================================',C)
         for label,n,color in [
-            ('Files Inspected',len(files),W),('Preferred Language Is Sole Default',counts['correct'],G),
+            ('Files Inspected',len(files)-counts['empty'],W),('Empty Files Skipped',counts['empty'],Y),('Preferred Language Is Sole Default',counts['correct'],G),
             ('Preferred Language Not Found',counts['missing'],Y),('Default Is Not Preferred Language',counts['wrong'],Y),
             ('No Default Audio',counts['zero'],Y),('Multiple Default Audio Tracks',counts['multi'],Y),
             ('Missing / Undefined Language Tags',counts['untagged'],Y),('Duplicate Language Tags (Informational)',counts['duplicate'],C),
@@ -4531,7 +4582,7 @@ run_audio_playback_audit() {
            prompt_read " = = > Report Path [audio_playback_audit.txt | 0.=cancel]: " destination
            is_exit_token "$destination" && return 0
            destination="${destination:-audio_playback_audit.txt}"
-           if [[ -e "$destination" || -L "$destination" ]]; then
+           if factory_occupied "$destination"; then
                echo -e "${YE} = = > Report Already Exists; Refusing To Overwrite.${NC}"; pause; return 0
            fi
            ask_yes_no " = = > Write This Report? (y/n or 1/2): " || return 0 ;;
@@ -4589,6 +4640,233 @@ run_audio_track_metadata_editor() {
     pause
 }
 
+# ============================================================
+# #MARKER: BATCH AUDIO CONVERTER
+# ============================================================
+# Only the first audio stream is converted. Keep temporary files private and
+# publish the approved destination only after a complete, error-free decode.
+factory_audio_encode_verify() {
+    python3 -IS - "$CYAN" "$YELLOW" "$NC" "$RE" "$@" <<'PYAUDIO'
+import json, math, os, subprocess, sys, time
+cyan, yellow, reset, red, src, product, expected, encoder, *settings = sys.argv[1:]
+
+def execute(argv, phase='Probing'):
+    # Stay in the foreground for Ctrl+C. Show elapsed time on longer jobs.
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as p:
+        start = time.monotonic()
+        visible = False
+        try:
+            while True:
+                try:
+                    data, errors = p.communicate(timeout=4)
+                    break
+                except subprocess.TimeoutExpired:
+                    if sys.stderr.isatty():
+                        visible = True
+                        print(f'\r     {yellow}{phase}... {cyan}{int(time.monotonic()-start)}s{reset}',
+                              file=sys.stderr, end='', flush=True)
+        except BaseException:
+            p.kill()
+            p.wait()
+            raise
+        finally:
+            if visible:
+                print('\r\033[2K', file=sys.stderr, end='', flush=True)
+    if p.returncode:
+        detail = errors[-400:].decode('utf-8', 'replace').strip()
+        raise ValueError(detail or 'Media command failed')
+    return data
+
+def probe(path):
+    info = json.loads(execute(['ffprobe','-v','error','-select_streams','a:0',
+        '-show_entries','stream=codec_name,channels,duration:format=duration',
+        '-of','json','--',path]))
+    if not info.get('streams'):
+        raise ValueError('No audio stream')
+    stream = info['streams'][0]
+    for val in (stream.get('duration'), info.get('format',{}).get('duration')):
+        if val and val != 'N/A' and math.isfinite(float(val)) and float(val)>0:
+            return stream, float(val)
+    return stream, None
+
+try:
+    if os.path.islink(src) or not os.path.isfile(src) or not os.path.getsize(src):
+        raise ValueError('Source missing, linked or empty')
+    source, seconds = probe(src)
+    channels = source.get('channels',0)
+    if not channels or (expected == 'mp3' and channels > 2):
+        raise ValueError('Unsupported channel count. No automatic downmix.')
+    ff = ['ffmpeg','-hide_banner','-v','error','-nostdin','-xerror','-abort_on','empty_output','-n']
+    execute(ff+['-i',src,'-map','0:a:0','-map_metadata','0','-map_chapters','-1',
+                '-vn','-sn','-dn','-c:a',encoder]+settings+[product], 'Encoding')
+    result, elapsed = probe(product)
+    if result.get('codec_name') != expected or result.get('channels') != channels:
+        raise ValueError('Unexpected codec or channel count')
+    if not elapsed or (seconds and abs(elapsed-seconds) > min(0.5, max(0.1, seconds*0.1))):
+        raise ValueError('Missing or mismatched output duration')
+    execute(ff+['-i',product,'-map','0:a:0','-f','null','-'], 'Checking audio')
+except KeyboardInterrupt:
+    sys.exit(130)
+except (OSError,ValueError,TypeError) as e:
+    print(red+'     '+repr(str(e))+reset,file=sys.stderr)
+    sys.exit(1)
+PYAUDIO
+}
+
+factory_audio_one() (
+    local src="$1" dest="$2" tmp candidate rc
+    shift 2
+    factory_require_vacant "$dest" || return 1
+    tmp="$(mktemp -d -- "./AUDIO_CONVERTED/.factory-audio.XXXXXXXX")" || return 1
+    candidate="$tmp/encoded.${dest##*.}"
+    trap 'rm -f -- "$candidate"; rmdir -- "$tmp" 2>/dev/null || :' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    factory_audio_encode_verify "./$src" "$candidate" "$@" || { rc=$?; return "$rc"; }
+    [[ -s $candidate ]] && factory_move "$candidate" "$dest"
+)
+
+# Reject links, non-directories and equivalent spellings of the product folder.
+factory_audio_folder_ok() {
+    local folder=AUDIO_CONVERTED
+    if [[ ! -L $folder ]] && { [[ ! -e $folder ]] || [[ -d $folder && -w $folder && -x $folder ]]; } &&
+       factory_paths check "$folder" "$folder"; then return 0; fi
+    echo -e "${REB} = = > AUDIO_CONVERTED is unavailable or has a naming conflict.${NC}"
+    return 1
+}
+
+run_batch_audio_converter() {
+    local file idx mode format quality label encoder codec ext preset encoders rc
+    local empty=0 converted=0 failed=0 total=0 dest
+    local -a files=() indices=() selected=() outputs=() display=() settings=()
+    clear
+    echo -e "${CYAN}============================================================${NC}"
+    echo -e "${CYAN}                   BATCH AUDIO CONVERTER${NC}"
+    echo -e "${CYAN}============================================================${NC}"
+    echo -e "${CYAN}     Current folder only. Originals stay in place.${NC}"
+    echo -e "${CYAN}     Products go into AUDIO_CONVERTED. Existing names get a number.${NC}"
+    while IFS= read -r -d '' file; do
+        case "${file,,}" in
+            *.wav|*.flac|*.mp3|*.aac|*.m4a|*.ac3|*.eac3|*.dts|*.opus|*.ogg|*.oga|*.mka|*.wma|*.aiff|*.aif|*.alac|*.thd)
+                if factory_media_input "$file"; then files+=("$file"); else ((empty+=1)); fi ;;
+        esac
+    done < <(find . -maxdepth 1 -type f ! -name '.*' -printf '%f\0' | LC_ALL=C sort -zfV)
+    if ((empty)); then echo -e "${YE} = = > Empty files skipped: $empty${NC}"; fi
+    if ((! ${#files[@]})); then
+        echo -e "${YE} = = > No eligible standalone audio files.${NC}"
+        pause; return 0
+    fi
+    if ! factory_audio_folder_ok; then pause; return 0; fi
+    echo -e "${YELLOW}     ${CYAN}1)${YELLOW} Select One Or More Files${NC}"
+    echo -e "${YELLOW}     ${CYAN}2)${YELLOW} All Eligible Files (${#files[@]})${NC}"
+    while true; do
+        prompt_menu_choice "${CYAN} = = > ${YELLOW}Select Files [1-2 | 0.=return]: " mode || return 0
+        if is_exit_token "$mode"; then return 0; fi
+        case "$mode" in
+            1) for idx in "${!files[@]}"; do
+                   printf '%s%5d) %s' "$CYAN" "$((idx+1))" "$NC"
+                   factory_filename_line "" "${files[idx]}" "$YELLOW"
+               done
+               detox_pick_rows indices "${#files[@]}" || return 0
+               for idx in "${indices[@]}"; do selected+=("${files[idx]}"); done
+               break ;;
+            2) selected=("${files[@]}"); break ;;
+            *) echo -e "${REB} = = > Invalid Selection.${NC}" ;;
+        esac
+    done
+    echo -e "${YELLOW}     ${CYAN}1)${YELLOW} MP3                 ${CYAN}4)${YELLOW} FLAC${NC}"
+    echo -e "${YELLOW}     ${CYAN}2)${YELLOW} Ogg Vorbis          ${CYAN}5)${YELLOW} WAV (PCM)${NC}"
+    echo -e "${YELLOW}     ${CYAN}3)${YELLOW} Opus                ${CYAN}6)${YELLOW} AAC (M4A)${NC}"
+    while true; do
+        prompt_menu_choice "${CYAN} = = > ${YELLOW}Output Format [1-6 | 0.=return]: " format || return 0
+        if is_exit_token "$format"; then return 0; fi
+        case "$format" in
+            1) ext=mp3; encoder=libmp3lame; codec=mp3; label=MP3; preset='VBR q2|VBR q0|VBR q5' ;;
+            2) ext=ogg; encoder=libvorbis; codec=vorbis; label='Ogg Vorbis'; preset='Quality 5|Quality 8|Quality 3' ;;
+            3) ext=opus; encoder=libopus; codec=opus; label=Opus; preset='128 kb/s|192 kb/s|80 kb/s' ;;
+            4) ext=flac; encoder=flac; codec=flac; label=FLAC; preset='Normal (5)|Maximum (12)|Fast (0)' ;;
+            5) ext=wav; label=WAV; preset='16-bit PCM|24-bit PCM|32-bit float' ;;
+            6) ext=m4a; encoder=aac; codec=aac; label='AAC in M4A'; preset='192 kb/s|256 kb/s|128 kb/s' ;;
+            *) echo -e "${REB} = = > Invalid Format.${NC}"; continue ;;
+        esac
+        break
+    done
+    local -a presets=()
+    IFS='|' read -r -a presets <<< "$preset"
+    if [[ $format == 4 ]]; then
+        echo -e "${CYAN}     FLAC compression changes encoding effort, not audio quality.${NC}"
+    elif [[ $format != 5 ]]; then
+        echo -e "${YE}     Lossy encoding can reduce quality, especially on compressed sources.${NC}"
+    fi
+    echo -e "${YELLOW}     ${CYAN}1)${YELLOW} ${presets[0]} (Default)     ${CYAN}2)${YELLOW} ${presets[1]}     ${CYAN}3)${YELLOW} ${presets[2]}${NC}"
+    while true; do
+        prompt_menu_choice "${CYAN} = = > ${YELLOW}$label Setting [1-3 | Enter=1 | 0.=return]: " quality || return 0
+        if is_exit_token "$quality"; then return 0; fi
+        quality=${quality:-1}
+        [[ $quality =~ ^[123]$ ]] && break
+        echo -e "${REB} = = > Invalid Setting.${NC}"
+    done
+    local -a values=()
+    case "$format" in
+        1) values=(2 0 5); settings=(-q:a "${values[quality-1]}") ;;
+        2) values=(5 8 3); settings=(-q:a "${values[quality-1]}") ;;
+        3) values=(128k 192k 80k); settings=(-b:a "${values[quality-1]}" -vbr on) ;;
+        4) values=(5 12 0); settings=(-compression_level "${values[quality-1]}") ;;
+        5) values=(pcm_s16le pcm_s24le pcm_f32le); encoder=${values[quality-1]}; codec=$encoder ;;
+        6) values=(192k 256k 128k); settings=(-b:a "${values[quality-1]}") ;;
+    esac
+    if ! encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)" ||
+       ! awk -v e="$encoder" '$2==e {found=1} END {exit !found}' <<< "$encoders"; then
+        echo -e "${REB} = = > FFmpeg encoder unavailable: $encoder. Choose another format.${NC}"
+        pause; return 0
+    fi
+    total=${#selected[@]}
+    mapfile -d '' -t outputs < <(
+        for file in "${selected[@]}"; do printf 'AUDIO_CONVERTED/%s.%s\0' "${file%.*}" "$ext"; done |
+            factory_paths batch_next
+    )
+    if (( ${#outputs[@]} != total )); then
+        echo -e "${REB} = = > Could not plan all output names. Nothing written.${NC}"
+        pause; return 0
+    fi
+    echo
+    echo -e "${CYAN} = = > AUDIO CONVERSION PREVIEW | $total file(s) | $label | ${presets[quality-1]}${NC}"
+    echo -e "${CYAN}     First audio stream only. Artwork and additional tracks are omitted.${NC}"
+    echo -e "${YE}     Same-format inputs will also be re-encoded. Review before applying.${NC}"
+    factory_transform_rows display selected outputs number
+    printf '%s\n' "${display[@]}"
+    if ! ask_yes_no " = = > Convert And Verify These Files? (y/n or 1/2): "; then
+        echo -e "${YE} = = > Conversion Cancelled. Nothing Written.${NC}"
+        pause; return 0
+    fi
+    if ! factory_audio_folder_ok || ! mkdir -p -- AUDIO_CONVERTED || ! factory_audio_folder_ok; then
+        pause; return 0
+    fi
+    for idx in "${!selected[@]}"; do
+        file=${selected[idx]}; dest=${outputs[idx]}
+        factory_filename_line "${CYAN}[$((idx+1)) / $total] Converting And Verifying: ${NC}" "$file" "$YELLOW"
+        if factory_audio_one "$file" "$dest" "$codec" "$encoder" "${settings[@]}"; then
+            ((converted+=1))
+            factory_filename_line "${GR} = = > [VERIFIED] ${NC}" "$dest" "$GREEN"
+        else
+            rc=$?
+            if ((rc == 130 || rc == 143)); then
+                echo -e "${YE} = = > Interrupted. Completed products retained.${NC}"
+                break
+            fi
+            ((failed+=1))
+            factory_filename_line "${REB} = = > [FAILED] ${NC}" "$file" "$YELLOW"
+        fi
+    done
+    local fail_color=$GR
+    if ((failed)); then fail_color=$RE; fi
+    echo -e "${CYAN} = = > Verified: ${GR}$converted${CYAN}   Failed: ${fail_color}$failed${CYAN}   Unprocessed: ${YELLOW}$((total-converted-failed))${NC}"
+    echo -e "${CYAN} = = > Empty files skipped during scan: $empty   Originals preserved.${NC}"
+    pause
+    return 0
+}
+
 run_audio_triage_menu() {
 	local choice
 	while true; do
@@ -4603,11 +4881,16 @@ run_audio_triage_menu() {
 		echo -e "${YELLOW}     4) Normalize / Adjust Audio Volume${NC}"
 		echo -e "${YELLOW}     5) Audio Track Operations${NC}"
 		echo -e "${YELLOW}     6) Audio Playback Audit${NC}"
+		echo -e "${YELLOW}     7) Batch Audio Converter${NC}"
 		echo
 		echo -e "${YELLOW}     0.) Return${NC}"
 		echo
-		prompt_menu_choice " = = > Select Option [1-6 | 0.=return]: " choice
+		prompt_menu_choice " = = > Select Option [1-7 | 0.=return]: " choice
 		is_exit_token "$choice" && return 0
+    case "$choice" in
+        1|2|3|4|5|6) factory_require_tools "Audio tools" python3 awk sed grep ffmpeg ffprobe || continue ;;
+        7) factory_require_tools "Batch Audio Converter" ffmpeg ffprobe python3 find sort || continue ;;
+    esac
 		case "$choice" in
 			1) run_audio_sync_rescue ;;
 			2) run_timepress_video_audio ;;
@@ -4615,6 +4898,7 @@ run_audio_triage_menu() {
 			4) run_audiolevel_menu ;;
 			5) run_audio_track_operations_menu ;;
 			6) run_audio_playback_audit ;;
+			7) run_batch_audio_converter ;;
 			*) echo -e "${REB} = = > Invalid Selection.${NC}"; pause ;;
 		esac
 	done
@@ -4660,6 +4944,7 @@ run_audio_sync_rescue() {
 	local -a targets=()
 	local -a full_targets=()
 	local -a pilot_outputs=()
+    local -a successful_sources=()
 	local file out_file
 	local rescued_run_dir
 	local ff_offset
@@ -4699,6 +4984,7 @@ run_audio_sync_rescue() {
 		esac
 		targets+=("$file")
 	done
+    factory_filter_media targets
 
 	if (( ${#targets[@]} == 0 )); then
 		echo -e "${REB} = = > No Eligible MKV Source Targets Found.${NC}"
@@ -4787,6 +5073,8 @@ run_audio_sync_rescue() {
 	local f
 	local -a display_rows=() audio_names=("${targets[@]/#/AUDIOFIX_}")
 	factory_transform_rows display_rows targets audio_names plain
+    local -a output_status=()
+    factory_preview_checks display_rows targets audio_names output_status
 	printf '%s\n' "${display_rows[@]}"
 
 	echo
@@ -4807,7 +5095,7 @@ run_audio_sync_rescue() {
 	fi
 
 	rescued_run_dir="OEM/AUDIO_SYNC/$(date '+%Y-%m')"
-	mkdir -p "$rescued_run_dir"
+	mkdir -p -- "$rescued_run_dir"
 
 	total="${#targets[@]}"
 	current=0
@@ -4821,13 +5109,14 @@ run_audio_sync_rescue() {
 		factory_filename_line "${CYAN}[${current} / ${total}] TARGET:${NC} " "$file"
 		factory_filename_line "${CYAN} = = > Output:${NC} " "$out_file"
 
-		rm -f -- "$out_file"
+        [[ ${output_status[current-1]:-} == READY ]] || { echo -e "${YE} = = > [SKIP COLLISION] $out_file${NC}"; continue; }
+    factory_require_vacant "$out_file" || continue
 
 		if ffmpeg -nostdin \
 			-hide_banner \
 			-nostats \
 			-loglevel error \
-			-y \
+			-n \
 			-itsoffset "$ff_offset" -i "$file" \
 			-i "$file" \
 			-map 1:v \
@@ -4837,9 +5126,10 @@ run_audio_sync_rescue() {
 			"$out_file"
 		then
 			pilot_outputs+=("$out_file")
+            successful_sources+=("$file")
 
 			if [[ "$mode" == "3" ]]; then
-				mv -- "$file" "$rescued_run_dir/"
+            factory_move "$file" "$rescued_run_dir/${file##*/}" || { echo -e "${REB} = = > Original retained. Archive destination unavailable.${NC}"; continue; }
 				echo -e "${GR} = = > AUDIO SYNC RESCUE COMPLETE:${NC} ${GREEN}$out_file${NC}"
 				echo -e "${CYAN} = = > OEM AUDIO_SYNC Archive:${NC} ${YELLOW}$rescued_run_dir${NC}"
 			else
@@ -4893,9 +5183,9 @@ run_audio_sync_rescue() {
 				1)
 					echo
 					echo -e "${CYAN} = = > Accepting Audio Sync Pilot Result(s)...${NC}"
-					for file in "${targets[@]}"; do
+					for file in "${successful_sources[@]}"; do
 						if [[ -f "$file" ]]; then
-							mv -- "$file" "$rescued_run_dir/"
+            factory_move "$file" "$rescued_run_dir/${file##*/}" || { echo -e "${REB} = = > Original retained. Archive destination unavailable.${NC}"; continue; }
 							echo -e "${CYAN} = = > Archived Original:${NC} ${YELLOW}$file${NC}"
 						fi
 					done
@@ -4950,12 +5240,12 @@ run_audio_sync_rescue() {
 
 media_duration_seconds() {
 	local file="$1"
-	ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null | head -n1
+	ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$file" 2>/dev/null | head -n1
 }
 
 media_audio_sample_rate() {
 	local file="$1"
-	ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of default=nw=1:nk=1 "$file" 2>/dev/null | head -n1
+	ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate -of default=nw=1:nk=1 -- "$file" 2>/dev/null | head -n1
 }
 
 timepress_percent_tag() {
@@ -4983,6 +5273,7 @@ timepress_collect_targets() {
 		esac
 		_targets_ref+=("$f")
 	done
+    factory_filter_media _targets_ref
 
 	if (( ${#_targets_ref[@]} > 0 )); then
 		mapfile -t _targets_ref < <(printf '%s\n' "${_targets_ref[@]}" | LC_ALL=C sort -fV)
@@ -5072,7 +5363,7 @@ timepress_build_file() {
 	factor="$(awk -v p="$percent" 'BEGIN { printf "%.10f", p / 100.0 }')"
 
 	if (( $(media_audio_stream_count "$src") == 0 )); then
-		ffmpeg -nostdin -hide_banner -nostats -loglevel error -y \
+		ffmpeg -nostdin -hide_banner -nostats -loglevel error -n \
 			-i "$src" \
 			-filter:v "setpts=PTS/${factor}" \
 			-map 0:v:0 -map "0:s?" \
@@ -5095,7 +5386,7 @@ timepress_build_file() {
 		*) return 1 ;;
 	esac
 
-	ffmpeg -nostdin -hide_banner -nostats -loglevel error -y \
+	ffmpeg -nostdin -hide_banner -nostats -loglevel error -n \
 		-i "$src" \
 		-filter_complex "[0:v:0]setpts=PTS/${factor}[v];[0:a:0]${audio_filter}[a]" \
 		-map "[v]" -map "[a]" -map "0:s?" \
@@ -5143,7 +5434,7 @@ timepress_review_pilot() {
 
 		case "$choice" in
 			1)
-				mkdir -p "$archive_dir"
+				mkdir -p -- "$archive_dir"
 				for file in "${_sources_ref[@]}"; do
 					[[ -f "$file" ]] || continue
 					archive_rescued_source_file "$file" "$archive_dir"
@@ -5173,6 +5464,7 @@ run_timepress_video_audio() {
 	local -a targets=()
 	local -a selected=()
 	local -a outputs=()
+    local -a successful_sources=()
 
 	clear
 	echo -e "${CYAN}================================================${NC}"
@@ -5224,12 +5516,14 @@ run_timepress_video_audio() {
 	echo
 	local -a display_rows=() time_names=()
 	for file in "${selected[@]}"; do
-		clean="$(strip_workflow_prefixes "$(basename "$file")")"
+		clean="$(strip_workflow_prefixes "$(basename -- "$file")")"
 		clean="${clean%.*}"
 		out_file="TIMEPRESS_${percent_tag}_${clean}.mkv"
 		time_names+=("$out_file")
 	done
 	factory_transform_rows display_rows selected time_names plain
+    local -a output_status=()
+    factory_preview_checks display_rows selected time_names output_status
 	printf '%s\n' "${display_rows[@]}"
 	echo
 	ask_yes_no " = = > Proceed With TIMEPRESS? (y/n or 1/2): " || return 0
@@ -5240,14 +5534,16 @@ run_timepress_video_audio() {
 
 	for file in "${selected[@]}"; do
 		((current+=1)) || :
-		clean="$(strip_workflow_prefixes "$(basename "$file")")"
+		clean="$(strip_workflow_prefixes "$(basename -- "$file")")"
 		clean="${clean%.*}"
 		out_file="TIMEPRESS_${percent_tag}_${clean}.mkv"
-		rm -f -- "$out_file"
+        [[ ${output_status[current-1]:-} == READY ]] || { echo -e "${YE} = = > [SKIP COLLISION] $out_file${NC}"; continue; }
+    factory_require_vacant "$out_file" || continue
 		echo
 		factory_filename_line "${CYAN}[${current} / ${total}] TARGET:${NC} " "$file"
 		if timepress_build_file "$file" "$percent" "$sound_mode" "$out_file" && [[ -s "$out_file" ]]; then
 			outputs+=("$out_file")
+            successful_sources+=("$file")
 			echo -e "${GR} = = > TIMEPRESS COMPLETE:${NC} ${GREEN}$out_file${NC}"
 			if [[ "$mode" == "4" ]]; then
 				archive_rescued_source_file "$file" "$archive_dir"
@@ -5259,7 +5555,7 @@ run_timepress_video_audio() {
 	done
 
 	if [[ "$mode" != "4" && ${#outputs[@]} -gt 0 ]]; then
-		timepress_review_pilot "$archive_dir" "${percent}% / ${sound_mode}" selected outputs
+		timepress_review_pilot "$archive_dir" "${percent}% / ${sound_mode}" successful_sources outputs
 	fi
 
 	echo
@@ -5302,7 +5598,7 @@ run_timepress_match_external_audio() {
 	factor="$(awk -v v="$video_duration" -v a="$audio_duration" 'BEGIN { printf "%.10f", v / a }')"
 	percent="$(awk -v f="$factor" 'BEGIN { printf "%.3f", f * 100.0 }')"
 	percent_tag="$(timepress_percent_tag "$percent")"
-	clean="$(strip_workflow_prefixes "$(basename "$video")")"
+	clean="$(strip_workflow_prefixes "$(basename -- "$video")")"
 	clean="${clean%.*}"
 	out_file="TIMEPRESS_${percent_tag}_${clean}.mkv"
 	original_audio_count="$(media_audio_stream_count "$video")"
@@ -5341,10 +5637,10 @@ run_timepress_match_external_audio() {
 	fi
 
 	ask_yes_no " = = > Build This Matched Video? (y/n or 1/2): " || return 0
-	rm -f -- "$out_file"
+    factory_require_vacant "$out_file" || return 0
 
 	if [[ "$keep_choice" == "1" ]]; then
-		if ffmpeg -nostdin -hide_banner -nostats -loglevel error -y \
+		if ffmpeg -nostdin -hide_banner -nostats -loglevel error -n \
 			-i "$video" -i "$audio" \
 			-filter_complex "[0:v:0]setpts=PTS/${factor}[v]" \
 			-map "[v]" -map 1:a:0 -map "0:s?" \
@@ -5362,7 +5658,7 @@ run_timepress_match_external_audio() {
 			return 0
 		fi
 	else
-		if ffmpeg -nostdin -hide_banner -nostats -loglevel error -y \
+		if ffmpeg -nostdin -hide_banner -nostats -loglevel error -n \
 			-i "$video" -i "$audio" \
 			-filter_complex "[0:v:0]setpts=PTS/${factor}[v];[0:a:0]${audio_filter}[orig]" \
 			-map "[v]" -map 1:a:0 -map "[orig]" -map "0:s?" \
@@ -5605,7 +5901,7 @@ pilot_begin_session() {
 	PILOT_TEMPS_CSV="$PILOT_SESSION_DIR/pilot_temps.csv"
 	PILOT_CUTS_TXT="$PILOT_SESSION_DIR/pilot_cut_plans.txt"
 
-	mkdir -p "$PILOT_SESSION_DIR/BACKUPS"
+	mkdir -p -- "$PILOT_SESSION_DIR/BACKUPS"
 
 	printf '%s\n' "live_file,backup_path,reason,source_sig,registered_at" > "$PILOT_RESTORE_CSV"
 	printf '%s\n' "output_file,profile,registered_at" > "$PILOT_OUTPUTS_CSV"
@@ -5650,7 +5946,7 @@ pilot_register_restore_point() {
 		return 0
 	fi
 
-	base="$(basename "$live_file")"
+	base="$(basename -- "$live_file")"
 	backup="$PILOT_SESSION_DIR/BACKUPS/$base"
 
 	if [[ -e "$backup" ]]; then
@@ -5789,7 +6085,7 @@ handle_smc_pilot_review() {
 		echo -e "${GREEN} = = > Support Them Here: ${RE}https://${BW}smartmediacutter${CY}.com/${NC}"
 		echo -e "${CYAN}============================================================${NC}"
 		echo -e "${YELLOW}"
-		cat "$PILOT_CUTS_TXT"
+		cat -- "$PILOT_CUTS_TXT"
 		echo -e "${NC}"
 		echo -e "${CYAN}==========${ORANGEB} Scroll Up To See What Was The Cut Plan ${NC}${CYAN}==========${NC}"
 	fi
@@ -6361,6 +6657,7 @@ prepare_collect_rekey_scope_targets() {
     #
     shopt -s nullglob nocaseglob
     local -a vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
     shopt -u nullglob nocaseglob
 
     local f
@@ -6717,7 +7014,7 @@ resolve_working_source_for_detection() {
     # - If We Already Trust A Working File For This Raw File, Use It.
     #
     if cached="$(get_cached_working_source_if_trusted "$raw" 2>/dev/null)"; then
-        echo -e "${GREEN} = = > Working Source Used:${NC} $(basename "$cached")" >&2
+        echo -e "${GREEN} = = > Working Source Used:${NC} $(basename -- "$cached")" >&2
 
         # Defensive alias skip:
         # If The Cached Working File Itself Was Already Mapped, Caller Can Skip.
@@ -6760,31 +7057,192 @@ resolve_working_source_for_detection() {
 # #GENERAL OUTPUT NAME INCREMENTER
 # ================================================================
 # Arguments: desired path, followed by any reserved destination paths.
-next_available_output_path() {
-    local base="$1"; shift
-    local dir stem ext="" candidate n=1 reserved path
-    dir="$(dirname -- "$base")"
-    stem="$(basename -- "$base")"
-    if [[ "$stem" == ?*.* && -n "${stem##*.}" ]]; then
-        ext=".${stem##*.}"
-        stem="${stem%.*}"
-    fi
-    candidate="$base"
-    while :; do
-        reserved=0
-        for path in "$@"; do
-            if [[ "$candidate" == "$path" || "${candidate#./}" == "${path#./}" ]]; then
-                reserved=1; break
-            fi
-        done
-        if [[ ! -e "$candidate" && ! -L "$candidate" && "$reserved" == 0 ]]; then
-            printf '%s\n' "$candidate"
-            return 0
+# One directory policy for rename previews, final publication and output selection.
+# Keep original bytes for all operations. Fold only the comparison key.
+factory_paths() {
+    python3 -IS - "$@" 3<&0 <<'PY'
+import os, re, sys, unicodedata
+from collections import defaultdict
+mode, *args = sys.argv[1:]
+def key(name):
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+cache = {}
+def index(path):
+    parent, name = os.path.split(path)
+    parent = os.path.realpath(parent or ".")
+    if parent not in cache:
+        groups = defaultdict(list)
+        try:
+            names = os.listdir(parent)
+        except FileNotFoundError:
+            if os.path.lexists(parent):
+                raise
+            names = []
+        for item in names:
+            groups[key(item)].append(item)
+        cache[parent] = groups
+    return parent, key(name)
+def conflict(dst, src=""):
+    parent, k = index(dst)
+    name = os.path.basename(dst)
+    own = os.path.basename(src) if src and index(src)[0] == parent else None
+    matches = cache[parent].get(k, ())
+    if not name or name in (".",".."):
+        return "INVALID TARGET"
+    if name in matches and name != own:
+        return "TARGET EXISTS"
+    if any(entry != own for entry in matches):
+        return "PORTABILITY COLLISION"
+    if os.path.lexists(dst):
+        if own in matches and os.path.samestat(os.lstat(src), os.lstat(dst)):
+            return ""
+        return "TARGET EXISTS"
+    return ""
+if mode == "plan":
+    data = os.fdopen(3,"rb").read().split(b"\0")
+    reserved = set()
+    for a,b in zip(data[::2], data[1::2]):
+        src,dst = map(os.fsdecode,(a,b))
+        k = index(dst)
+        status = conflict(dst,src) or ("PLAN COLLISION" if k in reserved else "")
+        if not status:
+            reserved.add(k)
+        print(status or "READY")
+elif mode == "reason":
+    print(conflict(*args) or "RENAME FAILED")
+elif mode == "audit":
+    warn, filename, label, good, reset = args or ("",)*5
+    parent,_ = index("./x")
+    count = 0
+    for group in sorted(cache[parent].values(), key=lambda g:key(g[0])):
+        for name in sorted(group):
+            reasons = []
+            if len(group)>1: reasons.append("PORTABILITY COLLISION")
+            if re.search(r'[<>:"/\\|?*\x00-\x1f]',name): reasons.append("CHARACTER")
+            if name.endswith((" ",".")): reasons.append("TRAILING SPACE/DOT")
+            if re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]",name.split(".")[0].rstrip(),re.I):
+                reasons.append("RESERVED NAME")
+            if reasons:
+                count += 1
+                print("   "+warn+"["+", ".join(reasons)+"]"+reset,filename+repr(name)+reset)
+    print(label+" = = > Entries flagged:"+reset,(warn if count else good)+str(count)+reset)
+elif mode in ("next","archive","batch_next"):
+    # Batch reservations use NUL separators and one directory snapshot.
+    batch = mode == "batch_next"
+    if batch:
+        bases = map(os.fsdecode, os.fdopen(3,"rb").read().split(b"\0")[:-1])
+        reserved = set()
+    else:
+        bases = args[:1]
+        reserved = {index(p) for p in args[1:] if p}
+    for base in bases:
+        stem,ext = os.path.splitext(base)
+        candidate = base
+        n = 0
+        while conflict(candidate) or index(candidate) in reserved:
+            n += 1
+            candidate = stem + "_" + (str(n).zfill(4) if mode=="archive" else str(n)) + ext
+        if batch:
+            reserved.add(index(candidate))
+            sys.stdout.buffer.write(os.fsencode(candidate) + b"\0")
+        else:
+            print(candidate)
+elif mode == "key":
+    print(key(os.path.basename(args[0])))
+elif mode in ("check","move"):
+    dst = args[0]
+    src = args[1] if len(args)>1 else ""
+    if conflict(dst,src):
+        sys.exit(1)
+    if mode=="move":
+        # A case-insensitive mount can resolve both spellings to the same
+        # directory entry. A second hard link would have failed conflict().
+        if os.path.lexists(dst):
+            os.rename(src,dst)
+            sys.exit(0 if os.path.basename(dst) in os.listdir(os.path.dirname(dst) or ".") else 1)
+        os.execvp("mv",["mv","-nT","--",src,dst])
+else:
+    sys.exit(2)
+PY
+}
+factory_occupied() { ! factory_paths check "$@"; }
+next_available_output_path() { factory_paths next "$@"; }
+factory_publish() { factory_paths check "$2" && ln -T -- "$1" "$2"; }
+factory_move() {
+    factory_paths move "$2" "$1" && [[ -e $2 || -L $2 ]] &&
+        { [[ ! -e $1 && ! -L $1 ]] || [[ $1 -ef $2 ]]; }
+}
+factory_audit_names() {
+    echo -e "${CYAN} = = > Filename Portability Audit | Current Folder | Read Only${NC}"
+    factory_paths audit "$REB" "$YELLOW" "$CYAN" "$GR" "$NC" || echo -e "${REB} = = > Cannot Read Folder.${NC}"
+    pause
+}
+# First valid proposal reserves the destination. Re-plan after narrowing a selection.
+factory_preview_checks() {
+    local -n _rows=$1 _from=$2 _to=$3
+    local -a _pair_statuses=()
+    local j status blocked=0
+    mapfile -t _pair_statuses < <(
+        for j in "${!_from[@]}"; do printf '%s\0%s\0' "${_from[j]}" "${_to[j]}"; done | factory_paths plan
+    )
+    for j in "${!_from[@]}"; do
+        status=${_pair_statuses[j]:-CHECK FAILED}
+        if [[ $status != READY ]]; then
+            _rows[j]+="  ${REB}[$status]${NC}"
+            blocked=1
         fi
-        candidate="${dir}/${stem}_${n}${ext}"
-        [[ "$base" != */* ]] && candidate="${candidate#./}"
-        ((n+=1)) || :
     done
+    if [[ ${4:-} == strict && $blocked == 1 ]]; then
+        printf '%s\n' "${_rows[@]}"
+        echo -e "${REB} = = > Recovery plan blocked. No files changed.${NC}"
+        return 1
+    fi
+    if [[ -n ${4:-} && $4 != strict ]]; then
+        local -n _saved=$4
+        _saved=("${_pair_statuses[@]}")
+    fi
+    return 0
+}
+# Return 2 for protected destinations, 1 for operational failures.
+factory_apply_pair() {
+    local reason="${3:-CHECK FAILED}"
+    if [[ $reason == READY ]]; then
+        if factory_move "$1" "$2"; then return 0; fi
+        reason="$(factory_paths reason "$2" "$1")" || reason="CHECK FAILED"
+    fi
+    case $reason in
+        'TARGET EXISTS'|'PORTABILITY COLLISION'|'PLAN COLLISION')
+            printf '%s = = > [SKIP %s]%s %s%q%s\n' "$REB" "$reason" "$NC" "$YELLOW" "$2" "$NC" >&2
+            return 2 ;;
+        *)
+            printf '%s = = > [%s] %q --> %q%s\n' "$REB" "$reason" "$1" "$2" "$NC" >&2
+            return 1 ;;
+    esac
+}
+factory_media_input() {
+    if [[ -f $1 && ! -s $1 ]]; then
+        printf '%s = = > [SKIP EMPTY FILE]%s %s%q%s\n' "$REB" "$NC" "$YELLOW" "$1" "$NC" >&2
+        return 1
+    fi
+    return 0
+}
+factory_filter_media() {
+    local -n _inputs=$1
+    local -a keep=()
+    local item empty=0
+    for item in "${_inputs[@]}"; do
+        if factory_media_input "$item"; then keep+=("$item"); else ((empty+=1)); fi
+    done
+    _inputs=("${keep[@]}")
+    if ((empty)); then echo -e "${YE} = = > Empty files skipped: $empty${NC}" >&2; fi
+    return 0
+}
+factory_require_vacant() {
+    if factory_occupied "$1"; then
+        printf '%s = = > [SKIP EXISTS OR UNSAFE PATH] %q%s\n' "$REB" "$1" "$NC" >&2
+        return 1
+    fi
+    return 0
 }
 
 
@@ -6879,7 +7337,7 @@ get_templates_from_intro_map() {
 
 	[[ -f "$map" ]] || return 0
 
-	awk -F',' 'NR>1 && $6 != "" {print $6}' "$map" | sort -u
+	awk -F',' 'NR>1 && $2 ~ /[^[:space:]]/ && $3 ~ /[^[:space:]]/ && $6 != "" {print $6}' "$map" | sort -u
 }
 
 # end of EXTRACT TEMPLATES that were a match for archival purposes FROM INTRO_MAP
@@ -6921,7 +7379,7 @@ media_truth_stream_rows() {
     local tags=language,title
     [[ "$kind" != media ]] || tags=language,title,handler_name
     [[ -z "$selector" ]] || select_args=(-select_streams "$selector")
-    if ! rows="$(ffprobe -v error "${select_args[@]}" -show_entries "stream=$fields:stream_tags=$tags" -of compact=p=0:nk=0 "$file" 2>/dev/null)"; then
+    if ! rows="$(ffprobe -v error "${select_args[@]}" -show_entries "stream=$fields:stream_tags=$tags" -of compact=p=0:nk=0 -- "$file" 2>/dev/null)"; then
         printf '%b = = > Stream probe failed.%b\n' "$REB" "$NC"
         return 0
     fi
@@ -6949,7 +7407,11 @@ def number(v):
         return None
 try:
     with tempfile.TemporaryFile() as errors:
-        info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_chapters','-of','json','--',path], stderr=errors))
+        info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_chapters','-show_format','-of','json','--',path], stderr=errors))
+        # Keep long-file packet scans inexpensive. Decode short files and
+        # diagnostic samples while streaming the same FFprobe traversal.
+        duration = number(info.get('format',{}).get('duration'))
+        decode = scope != 'timing' and (scope == 'sample' or (duration is not None and 0 < duration <= 300))
         streams = {}
         for s in info.get('streams', []):
             tags = s.get('tags', {}); disp = s.get('disposition', {})
@@ -6958,17 +7420,34 @@ try:
             streams[s['index']] = dict(index=s['index'], kind=kind, codec=s.get('codec_name','unknown'),
                 language=tags.get('language','und'), title=tags.get('title',''), default=disp.get('default',0), forced=disp.get('forced',0),
                 channels=s.get('channels'), rate=s.get('sample_rate'), packets=0, missing_pts=0, missing_dts=0,
-                first=None, end=None, prev_dts=None, prev_duration=None, backward=0, gaps=0, max_gap=0., corrupt=0,
+                first=None, end=None, last_pts=None, last_duration=None, prev_dts=None, prev_duration=None, backward=0, gaps=0, max_gap=0., corrupt=0,
+                gap_locations=[], frames=0, samples=0, missing_samples=0, decoded_first=None, decoded_last=None,
                 keys=0, first_key=None, prev_key=None, max_key_gap=0., min_key_gap=None, key_gap_sum=0., key_intervals=0)
         args = ['ffprobe','-v','error']
         if scope == 'sample': args += ['-read_intervals','%+12']
-        args += ['-show_packets','-show_entries','packet=stream_index,pts_time,dts_time,duration_time,flags','-of','compact=p=0:nk=0','--',path]
+        entries = 'packet=stream_index,pts_time,dts_time,duration_time,flags'
+        if decode:
+            args.append('-show_frames')
+            entries += ':frame=stream_index,nb_samples,best_effort_timestamp_time'
+        args += ['-show_packets','-show_entries',entries,'-of','compact=p=1:nk=0','--',path]
         with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors, text=True, encoding='utf-8', errors='replace') as p:
             for line in p.stdout:
                 fields = dict(x.split('=',1) for x in line.strip().split('|') if '=' in x)
                 if 'stream_index' not in fields: continue
                 s = streams.get(int(fields['stream_index']))
                 if s is None: continue
+                if line.startswith('frame|'):
+                    s['frames'] += 1
+                    stamp=number(fields.get('best_effort_timestamp_time'))
+                    if stamp is not None:
+                        if s['decoded_first'] is None: s['decoded_first']=stamp
+                        s['decoded_last']=stamp
+                    if s['kind']=='audio':
+                        count=fields.get('nb_samples','')
+                        if count.isdigit(): s['samples']+=int(count)
+                        else: s['missing_samples']+=1
+                    continue
+                if not line.startswith('packet|'): continue
                 pts, dts, dur = (number(fields.get(k)) for k in ('pts_time','dts_time','duration_time'))
                 s['packets'] += 1
                 s['missing_pts'] += pts is None; s['missing_dts'] += dts is None
@@ -6977,11 +7456,19 @@ try:
                     end = pts + max(0., dur or 0.)
                     s['first'] = pts if s['first'] is None else min(s['first'],pts)
                     s['end'] = end if s['end'] is None else max(s['end'],end)
+                    if s['last_pts'] is None or pts > s['last_pts']:
+                        s['last_pts'], s['last_duration'] = pts, dur
+                    elif pts == s['last_pts'] and dur is not None and dur > 0:
+                        s['last_duration'] = max(s['last_duration'] or 0., dur)
                 if s['kind'] in ('video','audio') and dts is not None:
                     if s['prev_dts'] is not None:
                         delta = dts - s['prev_dts']; gap = delta - (s['prev_duration'] or 0.)
                         s['backward'] += delta < -0.000001
-                        if gap > 1.: s['gaps'] += 1; s['max_gap'] = max(s['max_gap'],gap)
+                        if gap > 1.:
+                            s['gaps'] += 1
+                            s['max_gap'] = max(s['max_gap'],gap)
+                            s['gap_locations'].append((gap,dts-gap,dts))
+                            s['gap_locations']=sorted(s['gap_locations'],reverse=True)[:3]
                     s['prev_dts'], s['prev_duration'] = dts, dur
                 if s['kind'] == 'video' and 'K' in flags:
                     s['keys'] += 1
@@ -6999,8 +7486,9 @@ try:
         for line in errors:
             count += 1
             if len(excerpt) < 5: excerpt.append(line.decode('utf-8','replace').strip())
-        print(json.dumps(dict(scope=scope, complete=(rc==0 and count==0), exit=rc, errors=count, excerpt=excerpt,
-            streams=list(streams.values()), chapters=info.get('chapters',[])), ensure_ascii=True))
+        print(json.dumps(dict(scope=scope, decoded=decode, complete=(rc==0 and count==0), exit=rc, errors=count, excerpt=excerpt,
+            streams=list(streams.values()), chapters=info.get('chapters',[]),
+            format_start=number(info.get('format',{}).get('start_time')), format_duration=duration), ensure_ascii=True))
         sys.exit(0 if rc==0 else 1)
 except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
     print('Packet inspection failed: '+str(exc), file=sys.stderr)
@@ -7029,12 +7517,23 @@ def clean(text): return ''.join(c if c.isprintable() else '?' for c in str(text)
 review = False
 for i, scan in enumerate(scans):
     label = ('Source' if i==0 else 'Product') if len(scans)>1 else 'Media'
-    print(f"{label} packet inspection ({scan['scope']}): {'no reported demux errors' if scan['complete'] else 'INCOMPLETE / DEMUX ERRORS'}")
+    print(f"{label} packet inspection ({scan['scope']}): {'no reported scan errors' if scan['complete'] else 'INCOMPLETE / SCAN ERRORS'}")
+    if not scan.get('decoded'):
+        print('  Packet evidence only. Decoded totals available for samples and files up to 5 minutes.')
     review |= not scan['complete']
     for e in scan['excerpt']: print('  '+clean(e))
     for s in scan['streams']:
         print(f"  #{s['index']} {s['kind']} {s['codec']}: packets={s['packets']} PTS={fmt(s['first'])}..{fmt(s['end'])} span={fmt(span(s))}s")
         if av(s):
+            for gap,left,right in s.get('gap_locations',[]):
+                print(f'    Inspect DTS {left:.3f} to {right:.3f}s (gap {gap:.3f}s)')
+            if scan.get('decoded'):
+                unit='frames' if s['kind']=='video' else 'samples/channel'
+                count=s['frames'] if s['kind']=='video' else s['samples']
+                if not count or s['missing_samples']:
+                    print('    Decoded coverage incomplete.'); review=True
+                else:
+                    print(f"    Decoded {unit}={count}  first/last frame PTS={fmt(s['decoded_first'])}/{fmt(s['decoded_last'])}s")
             print(f"    Missing PTS/DTS={s['missing_pts']}/{s['missing_dts']}  DTS regressions={s['backward']}  gaps >1s={s['gaps']} (max {s['max_gap']:.3f}s)  corrupt flags={s['corrupt']}")
             if s['kind']=='video':
                 n=s['key_intervals']; mean=s['key_gap_sum']/n if n else None
@@ -7055,6 +7554,11 @@ if len(scans)==2:
             print(f'  {name}: span {fmt(sx)} -> {fmt(sy)}s; packets {x["packets"]} -> {y["packets"]}')
             if all(scan['complete'] and scan['scope']=='full' for scan in scans):
                 issues=[]
+                if all(scan.get('decoded') for scan in scans):
+                    if k[0]=='video' and y['frames']<x['frames']:
+                        issues.append(f"decoded frames {x['frames']} -> {y['frames']}")
+                    if k[0]=='audio' and x['rate']==y['rate'] and not (x['missing_samples'] or y['missing_samples']) and y['samples']<x['samples']:
+                        issues.append(f"decoded samples/channel {x['samples']} -> {y['samples']}")
                 for field,description in [('gaps','gaps >1s'),('backward','DTS regressions'),
                                           ('missing_pts','missing PTS'),('corrupt','corrupt flags')]:
                     if y[field]>x[field]:
@@ -7091,6 +7595,8 @@ if len(scans)==2:
         if len(ca)!=len(cb) or any(abs(x[0]-y[0])>.25 or abs(x[1]-y[1])>.25 or x[2]!=y[2] for x,y in zip(ca,cb)):
             print('  Chapter count, timing or titles differ.'); review=True
     except (ValueError, KeyError, TypeError): print('  Chapter comparison inconclusive.'); review=True
+if len(scans)==2 and review:
+    print('Review playback at the listed gaps. A successful decode can still freeze, skip or drift.')
 print('Packet timing is advisory; missing DTS may be normal, key flags do not prove independent decoding, and timing does not prove lip sync.')
 sys.exit(3 if review else 0)
 PYREPORT
@@ -7143,6 +7649,7 @@ media_truth_packet_diagnostic() (
 
 run_media_truth_probe() {
 	local f="$1"
+    factory_media_input "$f" || return 1
 	local codec_name profile pix_fmt width height level
 	local duration size_bytes bit_rate size_human actual chapter_count
 	local profile_color="$GR"
@@ -7159,9 +7666,9 @@ run_media_truth_probe() {
 	echo -e "${CYAN}================================================${NC}"
 	factory_filename_line "${CYAN} = = > File:${NC} " "$f"
 
-	duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
+	duration="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
 	size_bytes="$(stat -c '%s' -- "$f" 2>/dev/null || printf '0')"
-	bit_rate="$(ffprobe -v error -show_entries format=bit_rate -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
+	bit_rate="$(ffprobe -v error -show_entries format=bit_rate -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
 	size_human="$(format_bytes_human "$size_bytes")"
 
 	echo
@@ -7176,12 +7683,12 @@ run_media_truth_probe() {
 	echo -e "${CYAN}     Size:${NC} ${YELLOW}${size_human:-unknown}${NC}"
 	echo -e "${CYAN}     Bitrate:${NC} ${YELLOW}${bit_rate:-unknown}${NC}"
 
-	codec_name="$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
-	profile="$(ffprobe -v error -select_streams v:0 -show_entries stream=profile -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
-	pix_fmt="$(ffprobe -v error -select_streams v:0 -show_entries stream=pix_fmt -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
-	width="$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
-	height="$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
-	level="$(ffprobe -v error -select_streams v:0 -show_entries stream=level -of default=nw=1:nk=1 "$f" 2>/dev/null || true)"
+	codec_name="$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
+	profile="$(ffprobe -v error -select_streams v:0 -show_entries stream=profile -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
+	pix_fmt="$(ffprobe -v error -select_streams v:0 -show_entries stream=pix_fmt -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
+	width="$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
+	height="$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
+	level="$(ffprobe -v error -select_streams v:0 -show_entries stream=level -of default=nw=1:nk=1 -- "$f" 2>/dev/null || true)"
 
 	case "${profile,,}" in
 		*"high 10"*) profile_color="$YE" ;;
@@ -7254,6 +7761,7 @@ run_video_truth_probe_menu() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
 	shopt -u nullglob nocaseglob
 
 	if ((${#vids[@]} == 0)); then
@@ -7272,9 +7780,7 @@ run_video_truth_probe_menu() {
 		return 0
 	fi
 	run_video_truth_probe "${vids[0]}"
-    if ask_yes_no " = = > Run Short Rescue Diagnostic / Entry Recommendation? (y/n or 1/2): "; then
-        rescue_initial_diagnosis "${vids[0]}"
-    fi
+
     if ask_yes_no " = = > Run Full Packet / Timestamp / Keyframe Inspection? (y/n or 1/2): "; then
         if ((${#compare_vids[@]}>1)) && ask_yes_no " = = > Compare With A Second Video? (y/n or 1/2): "; then
             if pick_one_template_source compare_vids "MEDIA TRUTH PROBE / SELECT COMPARISON VIDEO"; then
@@ -7335,6 +7841,7 @@ avi_rescue_collect_sources() {
 	done
 	shopt -u nocaseglob
 	shopt -s nullglob
+    factory_filter_media _out_ref
 }
 
 avi_rescue_profile_label() {
@@ -7364,7 +7871,7 @@ avi_rescue_output_name() {
 	local pilot="${3:-0}"
 	local base stem prefix
 
-	base="$(basename "$src")"
+	base="$(basename -- "$src")"
 	stem="${base%.*}"
 
 	if [[ "$pilot" == "1" ]]; then
@@ -7394,7 +7901,7 @@ rescue_initial_diagnosis() {
     else
         echo -e "${YE} = = > Metadata inspection incomplete; recovery remains possible.${NC}"
     fi
-    field="$(timeout 15s ffprobe -v error -select_streams V:0 -show_entries stream=field_order -of default=nw=1:nk=1 "$file" 2>/dev/null)" || field=unknown
+    field="$(timeout 15s ffprobe -v error -select_streams V:0 -show_entries stream=field_order -of default=nw=1:nk=1 -- "$file" 2>/dev/null)" || field=unknown
     RESCUE_FIELD="${field:-unknown}"
     sample_dir="$(mktemp -d)" || return 0
     echo -e "${CYAN} = = > Checking first 12 seconds (30-second time limit).${NC}"
@@ -7488,25 +7995,20 @@ rescue_truth_full_decode() (
 )
 
 # Keep old destinations, including broken symlinks. Final hard link is no-clobber.
-rescue_available_name() {
-    local dest="$1" n=0 stem="${1%.mkv}"
-    while [[ -e "$dest" || -L "$dest" ]]; do
-        n=$((n+1)); dest="${stem}_${n}.mkv"
-    done
-    printf '%s\n' "$dest"
-}
+rescue_available_name() { next_available_output_path "$1"; }
 
 # Return 0=verified, 2=warnings, 3=partial/uncertain coverage, 1=failed.
 # All output candidates are generated from the original. Failed candidates are
 # retained only in the attempt evidence directory, never as ordinary outputs.
 avi_rescue_attempt() (
     local src="$1" profile="$2" out="$3" start="${4:-}" dur="${5:-}" audio_policy="${6:-copy}"
+    factory_media_input "$src" || return 1
     local work="" evidence="" candidate rescue_worker="" rc=0 verdict=0
     local source_summary="" output_summary="" sf=N/A sd=N/A sv=0 sa=0 ss=0 st=0
     local of od ov oa os ot expected=N/A elapsed_start=$SECONDS row line data_rows=""
     local -a trim_args=() encode_args=() input_args=(-fflags +genpts+discardcorrupt -err_detect ignore_err)
     [[ -f "$src" ]] || { echo -e "${REB} = = > Source Missing.${NC}"; return 1; }
-    [[ ! -e "$out" && ! -L "$out" ]] || { echo -e "${REB} = = > Destination occupied; refusing overwrite.${NC}"; return 1; }
+    factory_paths check "$out" || { echo -e "${REB} = = > Destination occupied; refusing overwrite.${NC}"; return 1; }
     case "$profile" in
         REMUX) encode_args=(-c copy) ;;
         DECODE) encode_args=(-c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -c:a copy -c:s copy -c:t copy) ;;
@@ -7536,8 +8038,8 @@ avi_rescue_attempt() (
     esac
     [[ -z "$start" ]] || trim_args+=(-ss "$start")
     [[ -z "$dur" ]] || trim_args+=(-t "$dur")
-    mkdir -p "${OEM_ROOT:-OEM}/RESCUE" || return 1
-    evidence="$(mktemp -d "${OEM_ROOT:-OEM}/RESCUE/attempt_${profile}_XXXXXX")" || return 1
+    mkdir -p -- "${OEM_ROOT:-OEM}/RESCUE" || return 1
+    evidence="$(mktemp -d -- "${OEM_ROOT:-OEM}/RESCUE/attempt_${profile}_XXXXXX")" || return 1
     work="$(mktemp -d -- "$(dirname -- "$out")/.factory_rescue.XXXXXX")" || return 1
     candidate="$work/candidate.mkv"
     trap 'if [[ -n "$rescue_worker" ]]; then kill -TERM "$rescue_worker" 2>/dev/null || :; wait "$rescue_worker" 2>/dev/null || :; fi; rm -rf -- "$work"' EXIT
@@ -7591,7 +8093,7 @@ avi_rescue_attempt() (
                 if [[ "$expected" == N/A ]] || ! LC_ALL=C awk -v a="$od" -v b="$expected" 'BEGIN{d=a-b;if(d<0)d=-d;t=b*0.02;if(t<0.25)t=0.25;if(t>2)t=2;exit !(b>0&&d<=t)}'; then
                     echo -e "${YE} = = > Duration coverage differs or cannot be established; review required.${NC}"; verdict=3
                 fi
-                echo -e "${CYAN} = = > Packet coverage inspection (up to 120 seconds per file).${NC}"
+                echo -e "${CYAN} = = > Packet coverage and short-file decoding (120-second limit per file).${NC}"
                 local packet_rc=0 scan_rc=0
                 media_truth_packet_scan "$candidate" > "$evidence/product_packets.json" 2> "$evidence/product_packets.log" || scan_rc=$?
                 if ((scan_rc==130 || scan_rc==143 || scan_rc==255)); then return "$scan_rc"; fi
@@ -7627,7 +8129,7 @@ avi_rescue_attempt() (
         fi
     fi
     if ((verdict != 1)); then
-        if ! ln -T -- "$candidate" "$out"; then
+        if ! factory_publish "$candidate" "$out"; then
             echo -e "${REB} = = > No-clobber publication FAILED; candidate retained for review.${NC}"; verdict=1
         fi
     fi
@@ -7778,12 +8280,13 @@ run_avi_rescue_cascade() {
     echo -e "${YELLOW}     4) DENOISE    - Noise reduction and rebuild${NC}"
     echo -e "${YELLOW}     5) LASTCHANCE - Combined deinterlace / denoise / fixed GOP${NC}"
     echo -e "${YELLOW}     6) Begin At Recommended Level ($RESCUE_RECOMMENDED)${NC}"
-    echo -e "${YELLOW}     0) Return${NC}"
-    prompt_menu_choice " = = > Select Entry [1-6 | 0=return]: " choice
+    echo -e "${YELLOW}     0.) Return${NC}"
+    prompt_menu_choice " = = > Select Entry [1-6 | 0.=return]: " choice
     case "$choice" in
         1|2|3|4|5) level="$choice" ;;
         6) level="$RESCUE_RECOMMENDED" ;;
-        *) return 0 ;;
+        0.|q|'') return 0 ;;
+        *) echo -e "${YE} = = > Invalid Selection.${NC}"; pause; return 0 ;;
     esac
     while ((level <= 5)); do
         profile="${profiles[level-1]}"
@@ -7818,8 +8321,8 @@ run_avi_rescue_cascade() {
         fi
         echo -e "${YELLOW}     1) Continue To Next Level${NC}"
         echo -e "${YELLOW}     2) Choose Another Higher Level${NC}"
-        echo -e "${YELLOW}     0) Stop / Keep Existing Results${NC}"
-        prompt_menu_choice " = = > Continue Cascade [1-2 | 0=stop]: " next_choice
+        echo -e "${YELLOW}     0.) Stop / Keep Existing Results${NC}"
+        prompt_menu_choice " = = > Continue Cascade [1-2 | 0.=stop]: " next_choice
         case "$next_choice" in
             1) level="$next" ;;
             2) if ! avi_rescue_pick_profile profile; then return 0; fi
@@ -7828,7 +8331,8 @@ run_avi_rescue_cascade() {
                done
                if ((choice <= level)); then echo -e "${YE} = = > Selected level is not higher; stopping cascade.${NC}"; return 0; fi
                level="$choice" ;;
-            *) return 0 ;;
+            0.|q|'') return 0 ;;
+            *) echo -e "${YE} = = > Invalid Selection.${NC}"; pause; return 0 ;;
         esac
     done
 }
@@ -7991,8 +8495,8 @@ run_avi_rescue_batch_same_profile() {
 		return 0
 	fi
 
-	mkdir -p "${OEM_ROOT:-OEM}/RESCUE" || return 1
-    rescue_run_dir="$(mktemp -d "${OEM_ROOT:-OEM}/RESCUE/run_$(date '+%Y%m%d_%H%M%S')_XXXXXX")" || return 1
+	mkdir -p -- "${OEM_ROOT:-OEM}/RESCUE" || return 1
+    rescue_run_dir="$(mktemp -d -- "${OEM_ROOT:-OEM}/RESCUE/run_$(date '+%Y%m%d_%H%M%S')_XXXXXX")" || return 1
     printf '%s\n' 'time,source,profile,output,status,elapsed_seconds' > "$rescue_run_dir/avi_rescue_history.csv"
     batch_start=$SECONDS
 
@@ -8177,7 +8681,7 @@ playlist_resolve_reference() {
 	local ref="$2"
 	local playlist_dir
 
-	playlist_dir="$(dirname "$playlist")"
+	playlist_dir="$(dirname -- "$playlist")"
 
 	if [[ "$ref" == /* ]]; then
 		if have_cmd realpath; then
@@ -8199,12 +8703,12 @@ playlist_relative_reference() {
 	local target="$2"
 	local playlist_dir
 
-	playlist_dir="$(dirname "$playlist")"
+	playlist_dir="$(dirname -- "$playlist")"
 
 	if have_cmd realpath; then
-		realpath --relative-to="$playlist_dir" -- "$target" 2>/dev/null || printf '%s\n' "$(basename "$target")"
+		realpath --relative-to="$playlist_dir" -- "$target" 2>/dev/null || printf '%s\n' "$(basename -- "$target")"
 	else
-		printf '%s\n' "$(basename "$target")"
+		printf '%s\n' "$(basename -- "$target")"
 	fi
 }
 
@@ -8215,10 +8719,10 @@ playlist_backup_path() {
 	local rel backup
 
 	rel="${playlist#"$scan_root"/}"
-	[[ "$rel" == "$playlist" ]] && rel="$(basename "$playlist")"
+	[[ "$rel" == "$playlist" ]] && rel="$(basename -- "$playlist")"
 
 	backup="$run_dir/OLD_PLAYLISTS/$rel"
-	mkdir -p "$(dirname "$backup")"
+	mkdir -p -- "$(dirname -- "$backup")"
 	printf '%s\n' "$backup"
 }
 
@@ -8259,7 +8763,7 @@ playlist_build_repair_plan() {
 					match_type="EXACT_PATH"
 					status="SAFE"
 					notes="exact old path mapping"
-				elif [[ "$clean_ref" == "$(basename "$old_path")" ]]; then
+				elif [[ "$clean_ref" == "$(basename -- "$old_path")" ]]; then
 					match_type="EXACT_BASENAME"
 					status="SAFE"
 					notes="playlist entry is exact old basename"
@@ -8542,7 +9046,7 @@ collection_detox_execute_plan() {
 
 		((total_pending+=1)) || :
 
-		dir="$(dirname "$old_path")"
+		dir="$(dirname -- "$old_path")"
 
 		if [[ -z "${folder_counts[$dir]:-}" ]]; then
 			folder_order+=("$dir")
@@ -8657,7 +9161,7 @@ collection_detox_execute_plan() {
 
 			echo -e "${GREEN} = = > [UNDO]${NC} ${YELLOW}$(trim_working_path_display "$new_path" 3)${NC}"
 			echo -e "${CYAN}        -->${NC} ${GREEN}$(trim_working_path_display "$old_path" 3)${NC}"
-			mv -- "$new_path" "$old_path"
+			factory_move "$new_path" "$old_path"
 		done < "$success_map"
 
 		echo
@@ -8676,7 +9180,21 @@ collection_detox_execute_plan() {
 		pause
 		return 0
 	fi
-
+    if [[ -s "$success_map" ]]; then
+        echo -e "${YE} = = > This run already has an undo map. Start a new scan to preserve it.${NC}"
+        pause; return 0
+    fi
+    if [[ -f "$run_dir/episode_authority.snapshot" ]]; then
+        local -a approved=()
+        mapfile -t approved < "$run_dir/episode_authority.snapshot"
+        if ! ( EP_PATH="${approved[0]:-}"; EP_LAYOUT="${approved[1]:-}"; episode_current ); then
+            echo -e "${RE} = = > CSV changed or unavailable. Scan again.${NC}"
+            pause; return 0
+        fi
+    elif grep -Fq '|EPISODES_CSV|' "$plan_file"; then
+        echo -e "${RE} = = > Missing authority snapshot. Scan again.${NC}"
+        pause; return 0
+    fi
 	printf '%s\n' "STATUS|OLD_PATH|NEW_PATH|SOURCE|REASON|NOTES" > "$exec_log"
 	: > "$success_map"
 
@@ -8704,7 +9222,7 @@ collection_detox_execute_plan() {
 				continue
 			fi
 
-			if [[ -e "$new_path" ]]; then
+			if factory_occupied "$new_path" "$old_path"; then
 				printf '%s|%s|%s|%s|%s|%s\n' \
 					"SKIPPED_TARGET_EXISTS" "$old_path" "$new_path" "$source" "TARGET_EXISTS" "$notes" >> "$exec_log"
 				((skipped+=1)) || :
@@ -8714,7 +9232,7 @@ collection_detox_execute_plan() {
 			echo -e "${GREEN} = = > [RENAMING]${NC} ${YELLOW}$(trim_working_path_display "$old_path" 3)${NC}"
 			echo -e "${CYAN}        -->${NC} ${GREEN}$(trim_working_path_display "$new_path" 3)${NC}"
 
-			if mv -- "$old_path" "$new_path"; then
+			if factory_move "$old_path" "$new_path"; then
 				printf '%s|%s|%s|%s|%s|%s\n' \
 					"RENAMED" "$old_path" "$new_path" "$source" "OK" "$notes" >> "$exec_log"
 				printf '%s|%s\n' "$old_path" "$new_path" >> "$success_map"
@@ -8780,7 +9298,7 @@ collection_detox_execute_plan() {
 				[[ "$status" == "STATUS" ]] && continue
 				[[ "$status" == "PENDING" ]] || continue
 
-				row_dir="$(dirname "$old_path")"
+				row_dir="$(dirname -- "$old_path")"
 				[[ "$row_dir" == "$current_dir" ]] || continue
 
 				# Same protection in folder-by-folder execution.
@@ -8799,7 +9317,7 @@ collection_detox_execute_plan() {
 					continue
 				fi
 
-				if [[ -e "$new_path" ]]; then
+				if factory_occupied "$new_path" "$old_path"; then
 					printf '%s|%s|%s|%s|%s|%s\n' \
 						"SKIPPED_TARGET_EXISTS" "$old_path" "$new_path" "$source" "TARGET_EXISTS" "$notes" >> "$exec_log"
 					((skipped+=1)) || :
@@ -8809,7 +9327,7 @@ collection_detox_execute_plan() {
 				echo -e "${GREEN} = = > [RENAMING]${NC} ${YELLOW}$(trim_working_path_display "$old_path" 3)${NC}"
 				echo -e "${CYAN}        -->${NC} ${GREEN}$(trim_working_path_display "$new_path" 3)${NC}"
 
-				if mv -- "$old_path" "$new_path"; then
+				if factory_move "$old_path" "$new_path"; then
 					printf '%s|%s|%s|%s|%s|%s\n' \
 						"RENAMED" "$old_path" "$new_path" "$source" "OK" "$notes" >> "$exec_log"
 					printf '%s|%s\n' "$old_path" "$new_path" >> "$success_map"
@@ -8849,57 +9367,53 @@ collection_detox_execute_plan() {
 	pause
 }
 
-collection_detox_titlecase_words() {
-	local raw="${1:-}"
-
-	printf '%s\n' "$raw" \
-		| awk -F'_' '{
-			out=""; prefix_open=0
-			for (i=1; i<=NF; i++) {
-				if ($i == "") continue
-
-				word=$i
-				upper=toupper(word)
-                is_prefix=0
-
-				# Preserve Factory workflow prefix tokens.
-				if ((i == 1 || prefix_open) &&
-                    upper ~ /^(SMC|REKEY|BARFIX|SUBTOX|SUBPACKED|ARCHIVE|ARRAY|RESCUE|PILOT|REMUX|AUDIOFIX|TIMEPRESS|AUDIOLEVEL|MEDIAEDIT|TIPSNIP|TAILTUCK|OEM)$/) {
-                    is_prefix=1
-                    word=upper
-                } else if (prefix_open && out ~ /(^|_)RESCUE$/ && upper ~ /^(DECODE|BWDIF|DENOISE|LASTCHANCE)$/) {
-                    is_prefix=1
-					word=upper
-
-				# Preserve / normalize episode tokens.
-				} else if (word ~ /^[Ss][0-9][0-9][Ee][0-9][0-9](-[Ee]?[0-9][0-9])*$/) {
-					gsub(/^s/, "S", word)
-					gsub(/e/, "E", word)
-
-				# Preserve Part tokens.
-				} else if (word ~ /^[Pp][Aa][Rr][Tt](-?[0-9]+|[IVXivx]+)$/) {
-					suffix=toupper(substr(word,5))
-					word="Part" suffix
-
-				} else if (word ~ /^(II|III|IV|V|VI|VII|VIII|IX|X|XX|XXX|X(II|III|IV|V|VI|VII|VIII|IX|I)|XX(II|III|IV|V|VI|VII|VIII|IX|I)|XXX(II|III|IV|V|VI|VII|VIII|IX|I))$/) {
-					# Preserve existing uppercase Roman numerals.
-				} else if (word ~ /^[Ee][0-9][0-9]$/) {
-					gsub(/^e/, "E", word)
-
-				} else {
-					word=tolower(word)
-					word=toupper(substr(word,1,1)) substr(word,2)
-				}
-
-				prefix_open=is_prefix
-                out = (out == "" ? word : out "_" word)
-			}
-			print out
-		}' \
-		| sed -E \
-			-e 's/-[Pp][Aa][Rr][Tt]-?([0-9]+)/-Part\1/g' \
-			-e 's/-[Pp][Aa][Rr][Tt]-?(i|ii|iii|iv|I|II|III|IV)(_|$)/-Part\U\1\E\2/g'
+# Case only word tokens. Never transliterate display titles or literal edits.
+factory_title_words() {
+    python3 -IS - "$1" 3<&0 <<'PY'
+import os, re, sys
+collection = sys.argv[1] == 'collection'
+prefixes = set('SMC REKEY BARFIX SUBTOX SUBPACKED ARCHIVE ARRAY RESCUE PILOT REMUX AUDIOFIX TIMEPRESS AUDIOLEVEL MEDIAEDIT TIPSNIP TAILTUCK OEM'.split())
+roman = re.compile(r'(?:L|(?:XL|X{0,3})(?:IX|IV|V?I{0,3}))')
+labels = {'PART','CHAPTER','EPISODE','VOLUME','VOL','BOOK','ACT','SECTION'}
+def convert(m):
+    global last, prefix
+    word = m[0]
+    upper = word.upper()
+    tag = collection and prefix and (upper in prefixes or
+          last == 'RESCUE' and upper in ('DECODE','BWDIF','DENOISE','LASTCHANCE'))
+    prefix = tag
+    if tag or re.fullmatch(r'(?:S\d\d)?E\d\d',upper):
+        out = upper
+    elif upper.startswith('PART') and upper[4:] and (roman.fullmatch(upper[4:]) or upper[4:].isdigit()):
+        out = 'Part'+upper[4:]
+    # Terminal sequel tokens may have lost their original case. Keep the
+    # canonical I-L limit so words like Mix and Civil stay ordinary words.
+    elif roman.fullmatch(upper) and (word.isupper() or last in labels or
+            m.string[:m.start()].endswith(('(', '[')) or
+            (len(word) >= 2 and not m.string[m.end():].strip(" .!?) ]_-"))):
+        out = upper
+    elif collection and m.start()==1 and m.string.startswith('-'):
+        out = word
+    else:
+        out = word.capitalize()
+    last = upper
+    return out
+for line in os.fdopen(3,'r',encoding='utf8',errors='surrogateescape'):
+    last, prefix = '', True
+    line = line.rstrip('\n')
+    if collection:
+        line = '_'.join(filter(None,line.split('_')))
+    else:
+        line = ' '.join(line.split())
+    result = re.sub(r"[^\W_]+(?:['’][^\W_]+)*",convert,line)
+    if collection:
+        result = re.sub(r'(?<![A-Za-z0-9])Part[_-]?([A-Za-z0-9]+)$',
+            lambda m: 'Part'+m[1] if m[1].isdigit() or roman.fullmatch(m[1]) else m[0], result)
+        result = re.sub(r'_Part([A-Z0-9]+)$',r'-Part\1',result)
+    print(result)
+PY
 }
+collection_detox_titlecase_words() { printf '%s\n' "${1:-}" | factory_title_words collection; }
 
 # ========================================================
 # #MARKER: COLLECTION DETOX ENGINE V1
@@ -8908,7 +9422,7 @@ collection_detox_titlecase_words() {
 # - Recursive large-folder filename naming/detox scanner
 # - Uses existing detox_title()
 # - Recognizes and normalizes SxxExx
-# - Uses exact-name episodes.csv as optional naming authority
+# - Uses a selected or local episodes.csv as optional naming authority
 # - Detects playlist impact
 # - Writes plan + human report
 # - DOES NOT RENAME FILES YET
@@ -8919,10 +9433,8 @@ collection_detox_make_run_dir() {
 	local run_id
 
 	run_id="$(date '+%Y%m%d_%H%M%S')"
-
-	mkdir -p "$root/$run_id"
-
-	printf '%s\n' "$root/$run_id"
+    mkdir -p -- "$root" || return 1
+    mktemp -d -- "$root/${run_id}_XXXXXX"
 }
 
 collection_detox_find_files() {
@@ -8972,9 +9484,12 @@ collection_detox_extract_epcode() {
 	local s="${1:-}"
 	local season episode
 
-	if [[ "$s" =~ [sS]([0-9]{1,2})[eE]([0-9]{1,3}) ]]; then
-		season="$((10#${BASH_REMATCH[1]}))"
-		episode="$((10#${BASH_REMATCH[2]}))"
+    if [[ "$s" =~ [sS]([0-9]{1,2})[eE]([0-9]{1,3}) ]]; then
+        local remainder="${s#*"${BASH_REMATCH[0]}"}"
+        local season_text="${BASH_REMATCH[1]}" episode_text="${BASH_REMATCH[2]}"
+        [[ ! "$remainder" =~ ^([0-9]|[-_.[:space:]]?[eE][0-9]) && ! "$remainder" =~ [Ss][0-9]{1,2}[Ee][0-9] ]] || return 1
+		season="$((10#${season_text}))"
+		episode="$((10#${episode_text}))"
 		printf 'S%02dE%02d\n' "$season" "$episode"
 		return 0
 	fi
@@ -9016,7 +9531,7 @@ collection_detox_build_show_prefix() {
 	prefix="${prefix%_}"
 
 	if [[ -z "$prefix" ]]; then
-		prefix="$(basename "$PWD")"
+		prefix="$(basename -- "$PWD")"
 		prefix="$(detox_title "$prefix")"
 		prefix="$(collection_detox_titlecase_words "$prefix")"
 	fi
@@ -9024,126 +9539,932 @@ collection_detox_build_show_prefix() {
 	printf '%s\n' "$prefix"
 }
 
-# #MARKER: COLLECTION DETOX EPISODE AUTHORITY CSV ROW PARSER
-# Writes to caller-provided variables via printf -v. Internal local names MUST
-# differ from the caller's destination names (Bash uses dynamic local scoping).
-collection_detox_parse_episode_authority_row() {
-	local line="$1"
-	local __ep_var="$2"
-	local __title_var="$3"
+# #MARKER: EPISODE AUTHORITY — Collection DETOX recognition shared by all readers
+# CSV quoting, header mapping and record validation belong together. The shell
+# owns DETOX, display rows and rename safeguards. fd 3 carries operator input.
+episode_engine() {
+    local shown_input="" shown_output=""
+    [[ -z "${2:-}" ]] || shown_input="$(factory_context_path "$2")"
+    [[ -z "${4:-}" ]] || shown_output="$(factory_context_path "$4")"
+    python3 -IS - "$CYAN" "$YELLOW" "$GR" "$YE" "$RE" "$BW" "$NC" "$GREEN" "$BLUE" "$MAGENTA" "$ORANGE" "$shown_input" "$shown_output" "$@" 3<&0 <<'PYEP'
+import csv, hashlib, io, json, os, re, sys, tempfile, unicodedata
+from pathlib import Path
 
-	local raw_ep="" parsed_raw_title=""
-	local -a fields=()
-	local old_ifs field clean_field parsed_ep_code idx title_start
+cyan, yellow, good, warn, red, white, reset, green, blue, magenta, orange, shown_input, shown_output, action, path, saved, *args = sys.argv[1:]
+direct_save=False
+keyboard = os.fdopen(3, 'rb', buffering=0)
+def display(value):
+    return ''.join(c if c.isprintable() else repr(c)[1:-1] for c in str(value))
+def say(label, value='', color=cyan, value_color=white):
+    print(color+' = = > '+display(label)+reset+' '+value_color+display(value)+reset, file=sys.stderr)
 
-	line="${line//$'\r'/}"
-	line="$(printf '%s\n' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+def menu_option(number,label,label_color=yellow):
+    print(cyan+'     '+str(number)+') '+reset+label_color+label+reset,file=sys.stderr)
 
-	[[ -z "${line//[[:space:]]/}" ]] && return 1
+class MenuReturn(Exception):
+    pass
 
-	# Header / comment skip
-	case "${line,,}" in
-		episode,*|ep,*|sxxexx,*|code,*|"#"?*)
-			return 1
-			;;
-	esac
+def ask(label, local_return=False):
+    print(yellow+' = = > '+label+' '+good, end='', file=sys.stderr, flush=True)
+    line = keyboard.readline().decode('utf-8')
+    print(reset, file=sys.stderr)
+    if not line:
+        raise SystemExit(2)
+    if line.strip().lower() in ('0.', 'q'):
+        if local_return: raise MenuReturn()
+        raise SystemExit(2)
+    return line.strip()
+def confirm(label,local_return=False):
+    say(label)
+    menu_option(1,'Yes')
+    menu_option(2,'No')
+    menu_option('0.','Return')
+    if ask('Choose [1-2 | 0.=return]:',local_return=local_return).lower() not in ('1','y','yes'):
+        say('Cancelled. No changes made.',color=warn)
+        raise SystemExit(2)
 
-	# Dot-separated direct form:
-	# S02E01.In.My.Time.Of.Dying
-	if [[ "$line" =~ ^[Ss][0-9]{1,2}[Ee][0-9]{1,2}\. ]]; then
-		raw_ep="${line%%.*}"
-		parsed_raw_title="${line#*.}"
-		parsed_raw_title="${parsed_raw_title//./ }"
-	else
-		# Prefer comma, then pipe, then tab.
-		if [[ "$line" == *","* ]]; then
-			old_ifs="$IFS"; IFS=','; read -r -a fields <<< "$line"; IFS="$old_ifs"
-		elif [[ "$line" == *"|"* ]]; then
-			old_ifs="$IFS"; IFS='|'; read -r -a fields <<< "$line"; IFS="$old_ifs"
-		elif [[ "$line" == *$'\t'* ]]; then
-			old_ifs="$IFS"; IFS=$'\t'; read -r -a fields <<< "$line"; IFS="$old_ifs"
-		else
-			return 1
-		fi
+# Collection DETOX accepts short season numbers, three-digit episodes,
+# compound keys, dot-separated titles, comma, pipe and tab input.
+pattern = re.compile(r'S([0-9]{1,2})E([0-9]{1,3})(?![0-9])',re.I)
+extensions = set('lrv mkv mp4 avi mov mpg mpeg ts m4v ogv flv 3gp divx webm xvid wmv'.split())
+def extract(s):
+    hits = list(pattern.finditer(s))
+    if len(hits)!=1 or re.match(r'[-+_ .]?[Ee][0-9]',s[hits[0].end():]):
+        raise ValueError('Expected one Season/Episode Identifier (SxxExx) in '+repr(s))
+    m = hits[0]
+    return 'S%02dE%02d'%tuple(map(int,m.groups())), s[:m.start()].rstrip(' _.-'),s[m.end():].lstrip(' _.-')
+def videos(folder=Path.cwd()):
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix[1:].lower() in extensions
+                  and not p.name.startswith(('SMC_','SUBPACKED_','OEM_','intro_template')))
+def norm(s):
+    return re.sub('[^a-z0-9]','',s.lower())
+def parse(data, sep):
+    return [r for r in csv.reader(io.StringIO(data,newline=''),delimiter=sep,strict=True)
+            if r and any(v.strip() for v in r) and not r[0].lstrip().startswith('#')]
+def split_rows(data, sep):
+    if sep=='dot':
+        out=[]
+        for s in data.splitlines():
+            if not s.strip() or s.lstrip().startswith('#'): continue
+            out.append([s.strip()])
+        return out
+    return parse(data,sep)
 
-		# Find first field containing SxxExx.
-		idx=-1
-		for i in "${!fields[@]}"; do
-			clean_field="${fields[$i]//\"/}"
-			clean_field="${clean_field//[[:space:]]/}"
+aliases = [
+    ('episode','ep','code','episodecode','sxxexx','id','filename','key','episodeid'),
+    ('title','name','episodetitle','rawtitle','detoxedtitle','detoxtitle'),
+    ('show','showprefix','series','seriesname','showname','prefix'),
+    ('season','seasonnumber','seasonno')]
+def guess(rows):
+    first=list(map(norm,rows[0]))
+    def find(keys):
+        return next((first.index(k)+1 for k in keys if k in first),0)
+    e,t,s,n=map(find,aliases)
+    if first[:3]==['episodecode','episodetitle','show']: return [1,1,2,3,0]
+    if n and not find(('episodecode','sxxexx','code')): e=find(('episodenumber','episodeno','episode','ep')) or e
+    if t and e:
+        # Prefer a complete code when supplemental season metadata also exists.
+        if first[e-1] in ('episodecode','code','sxxexx','filename','key'): n=0
+        return [1,e,t,s,n]
+    if len(set(map(len,rows)))!=1: return None
+    width=len(rows[0])
+    possible=[i for i in range(width) if all(pattern.search(r[i]) for r in rows)]
+    if width==2 and possible==[0]: return [0,1,2,0,0]
+    if width==3 and possible==[1]: return [0,2,3,1,0]
+    if width==5 and 0 in possible and all(not r[4].strip() or pattern.search(r[4]) for r in rows):
+        return [0,1,4,2,0]
+    if width==4 and 0 in possible and all(not r[3] or pattern.search(r[3]) for r in rows):
+        return [0,1,2,3,0]
+    if width==7 and possible==[2]: return [0,3,4,2,0]
+    return None
 
-			if collection_detox_extract_epcode "$clean_field" >/dev/null 2>&1; then
-				idx="$i"
-				break
-			fi
-		done
+# A column can hold a complete name. Equal identifier/title positions mean
+# split by the one episode identifier. A series can span several columns.
+def segments(text):
+    # Keep decimal points, initials and ellipses. Do not split quoted CSV
+    # titles here. Only interpret separators within filename-style segments.
+    text=text.replace('_',' ').strip()
+    def separator(m):
+        i=m.start()
+        if text[i-1].isdigit() and text[i+1].isdigit(): return '.'
+        return ' '
+    # Preserve grouped initials such as U.S.A. without joining A.Case.
+    return re.sub(r'\b(?:[A-Z]\.)+[A-Z]\b|(?<=[^\s.])\.(?=[^\s.])',
+                  lambda m: separator(m) if m[0]=='.' else m[0],text)
 
-		(( idx >= 0 )) || return 1
+def series_columns(s):
+    return s if isinstance(s,list) else ([s] if s else [])
 
-		raw_ep="${fields[$idx]}"
-		title_start=$((idx + 1))
+def identifier_columns(rows):
+    return [i+1 for i in range(len(rows[0])) if all(pattern.search(r[i]) for r in rows)]
 
-		# Title is everything after the episode field, rejoined with comma.
-		parsed_raw_title=""
-		for ((i=title_start; i<${#fields[@]}; i++)); do
-			if [[ -z "$parsed_raw_title" ]]; then
-				parsed_raw_title="${fields[$i]}"
-			else
-				parsed_raw_title="${parsed_raw_title},${fields[$i]}"
-			fi
-		done
-	fi
+def infer(rows):
+    if not rows or len(set(map(len,rows)))!=1: return None
+    original=guess(rows)
+    if original: return original
+    width=len(rows[0])
+    header=int(any(norm(v) in aliases[0] for v in rows[0]) and
+               not any(pattern.search(v) for v in rows[0]))
+    data=rows[header:]
+    if not data: return None
+    candidates=identifier_columns(data)
+    if len(candidates)!=1: return None
+    e=candidates[0]
+    if width==1: return [header,1,1,0,0]
+    # Infer only a stable leading series followed by identifier and title.
+    # Unknown metadata or competing title fields need the operator's help.
+    if e==width-1 and all(pattern.fullmatch(r[e-1].strip()) for r in data):
+        if all(len({r[j].strip() for r in data})==1 and
+               any(c.isalpha() for c in data[0][j]) for j in range(e-1)):
+            return [header,e,width,list(range(1,e)),0]
+    return None
 
-	raw_ep="${raw_ep//\"/}"
-	raw_ep="${raw_ep//[[:space:]]/}"
+def validate(rows, mapping, report_errors=True):
+    h,e,t,s,n=mapping
+    width=len(rows[0])
+    series=series_columns(s)
+    used=[e]+([t] if t!=e else [])+series+([n] if n else [])
+    if h and any(pattern.search(v) for v in rows[0]):
+        raise ValueError('Treating the first segment as segment names would exclude a valid episode identifier.')
+    if n and e==t: raise ValueError('A separate episode number needs a separate title.')
+    if h not in (0,1) or not e or not t or len(set(used))!=len(used) or not all(1<=v<=width for v in used):
+        raise ValueError('Select distinct segments within the displayed range.')
+    errors=[]
+    records={}
+    groups=set()
+    for i,row in enumerate(rows[h:],h+1):
+        try:
+            if len(row)!=width: raise ValueError('Expected %d segments, got %d'%(width,len(row)))
+            raw=row[e-1].strip()
+            if n:
+                a=row[n-1].strip()
+                if not re.fullmatch('[0-9]{1,2}',a) or not re.fullmatch('[0-9]{1,3}',raw):
+                    raise ValueError('Invalid numeric season or episode')
+                raw='S%02dE%02d'%(int(a),int(raw))
+            code,prefix,tail=extract(raw)
+            if t==e:
+                stem,ext=os.path.splitext(raw)
+                if ext[1:].lower() in extensions:
+                    code,prefix,tail=extract(stem)
+                title=segments(tail)
+                prefix=segments(prefix)
+            else:
+                title=row[t-1].strip()
+            if isinstance(s,list):
+                show=' '.join(segments(row[j-1]) for j in series).strip()
+            else:
+                show=row[s-1].strip() if s else ''
+            show=show or prefix
+            if not any(c.isalnum() for c in title) or pattern.search(title):
+                raise ValueError('Blank, unusable or code-bearing title '+repr(title))
+            if any(ord(c)<32 or ord(c)==127 for c in title+show):
+                raise ValueError('Control character in title or series')
+            if code in records:
+                why='Duplicate' if records[code][:2]==(title,show) else 'Conflicting'
+                raise ValueError('%s %s with record %d'%(why,code,records[code][2]))
+            if show: groups.add(show.casefold())
+            records[code]=(title,show,i,row)
+        except ValueError as err:
+            errors.append((i,str(err)))
+    if errors:
+        if report_errors:
+            for i,msg in errors[:12]: say('Record %d'%i,msg,red)
+        raise ValueError('%d rejected records. No partial authority used.'%len(errors))
+    if not records: raise ValueError('No usable records')
+    if len(groups)>1: raise ValueError('Multiple series detected. Select a single-series file or correct the series mapping.')
+    return records
 
-	parsed_raw_title="${parsed_raw_title%\"}"
-	parsed_raw_title="${parsed_raw_title#\"}"
-	parsed_raw_title="$(printf '%s\n' "$parsed_raw_title" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+def segment_roles(width,mapping):
+    # Role colors follow the active theme, not fixed success/warning colors.
+    roles=['Unassigned']*width
+    colors=[None]*width
+    if mapping:
+        _,e,t,s,n=mapping
+        roles[e-1]='Complete Name (Series / SxxExx / Title)' if e==t else ('Episode Number' if n else 'Episode Identifier (SxxExx)')
+        colors[e-1]=yellow
+        if t!=e:
+            roles[t-1]='Episode Title'
+            colors[t-1]=green
+        for i,j in enumerate(series_columns(s)):
+            roles[j-1]='Series Name' if len(series_columns(s))==1 else 'Series Name (Part %d)'%(i+1)
+            if i==0: colors[j-1]=cyan
+        if n: roles[n-1]='Season Number'
+    # Give additional/unknown segments different visual colors when possible.
+    palette=[cyan,yellow,green,blue,magenta,orange,white]
+    remaining=[c for c in palette if c not in colors]
+    for i in range(width):
+        if colors[i] is None:
+            colors[i]=remaining.pop(0) if remaining else palette[i%len(palette)]
+    return roles,colors
 
-	[[ -n "$parsed_raw_title" ]] || return 1
+def visual_width(text):
+    # Match the existing aligned rename helper's standard-library fallback.
+    return sum(0 if unicodedata.category(c) in ('Mn','Me','Cf') else
+               2 if unicodedata.east_asian_width(c) in ('W','F') else 1 for c in text)
 
-	parsed_ep_code="$(collection_detox_extract_epcode "$raw_ep" 2>/dev/null)" || return 1
+def numbered_segments(row,mapping,sep,colors=None):
+    if colors is None: _,colors=segment_roles(len(row),mapping)
+    cells=[display(record_text([value],sep)) for value in row]
+    widths=[max(visual_width(cell),len(str(i))) for i,cell in enumerate(cells,1)]
+    delim=' '+display(sep)+' ' if sep!='dot' else ''
+    values=[]
+    numbers=[]
+    for i,(cell,width,color) in enumerate(zip(cells,widths,colors),1):
+        number=str(i)
+        left=(width-len(number))//2
+        values.append(color+cell+' '*(width-visual_width(cell))+reset)
+        numbers.append(' '*left+color+number+reset+' '*(width-left-len(number)))
+    print('     '+(white+delim+reset).join(values),file=sys.stderr)
+    print('     '+(' '*visual_width(delim)).join(numbers),file=sys.stderr)
+    print(file=sys.stderr)
 
-	printf -v "$__ep_var" '%s' "$parsed_ep_code"
-	printf -v "$__title_var" '%s' "$parsed_raw_title"
-	return 0
-}
+def guided(rows,sep):
+    width=len(rows[0])
+    def number(label,low,high,default=None):
+        while True:
+            value=ask(label+(' [Enter=%d]'%default if default is not None else '')+' [0.=return]:',local_return=True)
+            if not value and default is not None: return default
+            if re.fullmatch('[0-9]{1,4}',value) and low<=int(value)<=high:
+                return int(value)
+            say('Choose a number from %d to %d.'%(low,high),color=warn)
+    if any(pattern.search(v) for v in rows[0]):
+        say('Keeping the first episode. Treating it as segment names would exclude it.',color=warn)
+        h=0
+    else:
+        say('First Segment:',record_text(rows[0],sep))
+        print(file=sys.stderr)
+        say('What Does The First Segment Contain?')
+        print(file=sys.stderr)
+        menu_option(1,'Segment Names')
+        menu_option(2,'Episode Information')
+        menu_option('0.','Return')
+        default=1 if any(norm(v) in aliases[0] for v in rows[0]) else 2
+        while True:
+            choice=ask('Choose [1-2 | 0.=return | Enter=%d]:'%default,local_return=True)
+            if not choice: choice=str(default)
+            if choice in ('1','2'): break
+            say('Choose a listed option.',color=warn)
+        h=int(choice=='1')
+    if not rows[h:]: raise ValueError('No episodes after the segment names.')
+    if width==1: return [h,1,1,0,0]
+    ids=identifier_columns(rows[h:])
+    say('Episode Segment Sample:')
+    numbered_segments(rows[h],None,sep)
+    e=number('Which segment has the Season/Episode Identifier (SxxExx) or episode number?',1,width,
+             ids[0] if len(ids)==1 else None)
+    n=0
+    if e not in ids:
+        n=number('Which segment holds the separate season number? 0 if already in SxxExx',0,width,0)
+    t=number('Which segment contains the episode title? Use %d for a name containing both SxxExx and title.'%e,
+             1,width,e+1 if e<width else None)
+    available=[i for i in range(1,width+1) if i not in (e,n,t)]
+    if not available: return [h,e,t,0,n]
+    while True:
+        say('Available series segments',', '.join('%d (%s)'%(i,rows[h][i-1][:40]) for i in available))
+        value=ask('Series name segments in order, separated by spaces [0=none, 0.=return]:',local_return=True)
+        if value=='0': return [h,e,t,0,n]
+        parts=value.replace(',',' ').split()
+        if parts and all(re.fullmatch('[0-9]{1,4}',v) and int(v) in available for v in parts):
+            indexes=list(map(int,parts))
+            if len(set(indexes))==len(indexes): return [h,e,t,indexes if len(indexes)>1 else indexes[0],n]
+        say('Choose each available segment at most once.',color=warn)
 
-collection_detox_load_episodes_csv() {
-	local csv_file="$1"
-	local -n _title_ref="$2"
-	local -n _season_ref="$3"
-	local -n _loaded_ref="$4"
-	local -n _invalid_ref="$5"
+def review(records,show_all):
+    local={}
+    combined=set()
+    for p in videos(Path(path).parent):
+        pair=re.search(r'S(\d{1,2})E(\d{1,3})[+_. -]?E(\d{1,3})(?!\d)',p.stem,re.I)
+        if pair:
+            combined.update('S%02dE%02d'%(int(pair[1]),int(n)) for n in pair.groups()[1:])
+            continue
+        try: code=extract(p.stem)[0]
+        except ValueError: continue
+        local[code]=local.get(code,0)+1
+    keys=sorted(records,key=lambda k:(int(k[1:3]),int(k[4:])))
+    say('Episode range',keys[0]+' - '+keys[-1])
+    say('Season(s)',', '.join(sorted({k[1:3] for k in keys})))
+    say('Proposed series',next((r[1] for r in records.values() if r[1]),'No series supplied'))
+    say('Valid episodes',len(records),good)
+    say('Matching local videos',sum(local.get(k,0) for k in keys),good)
+    for label,items in [('Combined video, manual review',[k for k in keys if k in combined]),
+                        ('No local video',[k for k in keys if k not in local and k not in combined]),
+                        ('Multiple local videos',[k for k in keys if local.get(k,0)>1]),
+                        ('No CSV record',sorted(set(local)-set(keys)))]:
+        if items:
+            say(label+' (%d)'%len(items),', '.join(items if show_all else items[:10])+(' ...' if len(items)>10 and not show_all else ''),warn)
+    if show_all:
+        say('Proposed episode titles in source order')
+        for code,(title,show,_,_) in records.items():
+            say(code,title,good)
 
-	local line raw_title ep_code season
-	local loaded=0 invalid=0 line_num=0
+def separator_candidates(data):
+    for d in (',','\t','|',';'):
+        try:
+            rows=split_rows(data,d)
+            if rows and len(rows[0])>1:
+                yield d,rows
+        except csv.Error:
+            continue
 
-	[[ -f "$csv_file" ]] || return 1
+def inspect(data, cache, automatic=False):
+    global direct_save
+    lines=[s for s in data.splitlines() if s.strip() and not s.lstrip().startswith('#')]
+    if '\x00' in data: raise ValueError('Binary or unsupported encoding')
+    if not lines: raise ValueError('Empty CSV')
+    if cache:
+        sep,mapping=cache
+        rows=split_rows(data,sep)
+        return rows, mapping, validate(rows,mapping),sep
+    separators={',':'Comma (,)', '|':'Pipe (|)', '\t':'Tab', ';':'Semicolon (;)','dot':'One complete name per line'}
+    candidates=list(separator_candidates(data))
+    if automatic:
+        # A rename may use the existing interpreter without rewriting the
+        # source. Be conservative if more than one layout is plausible.
+        valid=[]
+        problems=[]
+        for d,rows in candidates or [(',',split_rows(data,','))]:
+            mapping=infer(rows)
+            if not mapping:
+                continue
+            if not mapping[0]:
+                # Legacy fixed-width guesses (unknown metadata around a
+                # title) remain available in the guided review only.
+                _,e,t,series,n=mapping
+                width=len(rows[0])
+                safe=(width==1 and e==t==1 or
+                      width==2 and e==1 and t==2 or
+                      width>=3 and e==width-1 and t==width and
+                      series_columns(series)==list(range(1,e)) and
+                      all(pattern.fullmatch(r[e-1].strip()) for r in rows))
+                if safe and width==2:
+                    # A full name before another delimiter may already
+                    # contain its title. Do not silently discard that tail.
+                    try:
+                        safe=all(not extract(r[e-1].strip())[2] for r in rows)
+                    except ValueError:
+                        safe=False
+                if not safe:
+                    problems.append('Unnamed segments need operator guidance.')
+                    continue
+            if mapping[0]:
+                headings=list(map(norm,rows[0]))
+                # The explicitly normalized export format already defines
+                # the first three roles, including when extra fields follow.
+                if headings[:3]!=['episodecode','episodetitle','show']:
+                    for names in aliases:
+                        if sum(v in names for v in headings)>1:
+                            mapping=None
+                            break
+                if mapping is None:
+                    problems.append('Competing segment names.')
+                    continue
+            try:
+                records=validate(rows,mapping,report_errors=False)
+            except ValueError as err:
+                problems.append(str(err))
+                continue
+            valid.append((rows,mapping,records,d))
+        if len(valid)==1:
+            return valid[0]
+        reason='Multiple plausible layouts.' if len(valid)>1 else (problems[0] if problems else 'No confident layout.')
+        raise ValueError(reason+' Use Establish / Repair CSV Naming Authority for guidance.')
+    choices=[(bool(infer(rows)), len(set(map(len,rows)))==1, d) for d,rows in candidates]
+    sep=max(choices,key=lambda x:x[:2])[2] if choices else ','
+    mapping=None
+    show_all=False
+    while True:
+        try:
+            rows=split_rows(data,sep)
+        except csv.Error as err:
+            say('CSV syntax',err,red)
+            rows=[]
+        records=None
+        if rows:
+            width=len(rows[0])
+            regular=all(len(r)==width for r in rows)
+            say('Source records including any segment names:',len(rows))
+            say('Analyzing naming information inside the CSV. No media filenames will change.')
+            say('Input Layout:','One segment per record' if regular and width==1 else separators[sep])
+            if mapping is None: mapping=infer(rows)
+            if mapping and mapping[0] and any(pattern.search(v) for v in rows[0]):
+                say('First row contains an episode identifier. Review before excluding it.',color=warn)
+                mapping=None
+            h=mapping[0] if mapping else 0
+            if mapping: say('Segment Names:',record_text(rows[0],sep) if h else 'None')
+            if regular and width==1:
+                say('Looking for series, SxxExx and title inside each name.')
+            sample=rows[h] if h<len(rows) else rows[0]
+            say('Segments Detected:',len(sample))
+            print(file=sys.stderr)
+            numbered_segments(sample,mapping if regular else None,sep)
+            if not regular:
+                say('Inconsistent segment counts. Check the separator or correct the source.',color=warn)
+            if mapping:
+                roles,colors=segment_roles(len(sample),mapping if regular else None)
+                if regular:
+                    for j,(role,color) in enumerate(zip(roles,colors),1):
+                        say('Segment %d:'%j,role,value_color=color)
+                try: records=validate(rows,mapping)
+                except ValueError as err: say('Check episode information',err,warn)
+            if records:
+                review(records,show_all)
+                say('Save the proposal or review and correct the CSV first.' if action=='establish' else 'Review CSV records before continuing. No media filenames will change.')
+            else:
+                say('Choose 2 to identify the episode and title, or 4 if the segments are split incorrectly.' if regular else 'Choose 4 to check the separator or 0. to return.',color=warn)
+                if show_all:
+                    for i,row in enumerate(rows,1): say('Record %d'%i,' | '.join(row))
+        else: regular=False
+        def option(i,label):
+            menu_option(i,label,white)
+        shift=int(bool(records) and action=='establish')
+        if shift: option(1,'Accept And Save Proposed CSV Authority')
+        if records: option(1+shift,'Review / Correct CSV Contents' if shift else 'Accept Proposed Naming Authority')
+        if regular: option(2+shift,'Adjust Episode Information With Guidance')
+        if rows: option(3+shift,'Show Sample Only' if show_all else 'Show All Records')
+        option(4+shift,'Change Segment Separator')
+        option('0.','Return')
+        choice=ask('Choose [1-%d | 0.=return]:'%(4+shift) if records else 'Choose [listed options | 0.=return]:')
+        if shift:
+            if choice=='1':
+                direct_save=True
+                return rows,mapping,records,sep
+            choice={'2':'1','3':'2','4':'3','5':'4'}.get(choice,'')
+        if choice=='1' and records:
+            say('CSV interpretation accepted for review.' if action=='establish' else 'CSV records validated.',color=good)
+            return rows,mapping,records,sep
+        if choice=='2' and regular:
+            try: mapping=guided(rows,sep)
+            except MenuReturn: continue
+            except ValueError as err: say('Check layout',err,warn)
+        elif choice=='3' and rows: show_all=not show_all
+        elif choice=='4':
+            for i,label in enumerate(separators.values(),1): option(i,label)
+            try: pick=ask('Select separator [1-5 | 0.=return]:',local_return=True)
+            except MenuReturn: continue
+            if pick in '12345' and len(pick)==1:
+                sep=list(separators)[int(pick)-1]
+                mapping=None
+                show_all=False
+            else: say('Choose a listed separator.',color=warn)
+        else: say('Choose a listed option.',color=warn)
 
-	while IFS= read -r line || [[ -n "$line" ]]; do
-		((line_num+=1)) || :
+def version(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+def verify():
+    if path and version(Path(path))!=digest:
+        raise ValueError('CSV changed. Reinspect before proceeding.')
+def display_csv_path(dest):
+    # Save and backup use the same parent directory as the selected CSV or export target.
+    # Other map operations keep their inherited display (their paths were not part of this change).
+    if action == 'repair':
+        return dest
+    selected = shown_output if shown_output else shown_input
+    if not selected:
+        return dest
+    # The display ends with the original basename, including at a mount root.
+    original_name = Path(args[0] if shown_output else path).name
+    return selected[:-len(original_name)]+dest.name if original_name else dest
 
-		line="${line//$'\r'/}"
-		[[ -z "${line//[[:space:]]/}" ]] && continue
+def write_rows(dest,rows,original=None,contents=None,sep=','):
+    # No clobber for exports. A confirmed CSV or timing-map repair may
+    # replace an existing path, after a byte-for-byte backup and stale check.
+    with tempfile.NamedTemporaryFile('w',encoding='utf-8',newline='',dir=dest.parent,delete=False) as out:
+        tmp=Path(out.name)
+        try:
+            if contents is None:
+                csv.writer(out,lineterminator='\n').writerows(rows)
+            else:
+                out.write(contents.decode('utf-8'))
+            out.flush()
+            os.fsync(out.fileno())
+            if contents is None:
+                with tmp.open(encoding='utf-8',newline='') as stream:
+                    if list(csv.reader(stream,strict=True))!=rows: raise ValueError('CSV round trip failed')
+            elif tmp.read_bytes()!=contents or split_rows(contents.decode('utf-8-sig'),sep)!=rows:
+                raise ValueError('CSV round trip failed')
+            verify()
+            if original is None:
+                key=lambda s: unicodedata.normalize('NFC',s).casefold()
+                if any(key(p.name)==key(dest.name) for p in dest.parent.iterdir()):
+                    raise ValueError('Output exists. Choose a fresh name.')
+                os.link(tmp,dest)
+            else:
+                if dest.is_symlink() or dest.read_bytes()!=original: raise ValueError(('CSV' if action=='establish' else 'Map')+' changed or is a link')
+                backup=dest.with_name(dest.name+'.bak_'+os.urandom(5).hex())
+                with backup.open('xb') as b:
+                    b.write(original)
+                    b.flush()
+                    os.fsync(b.fileno())
+                say('Original CSV backup' if action=='establish' else 'Map backup',display_csv_path(backup))
+                if backup.read_bytes()!=original or dest.read_bytes()!=original: raise ValueError(('CSV' if action=='establish' else 'Map')+' backup check failed')
+                os.chmod(tmp,dest.stat().st_mode & 0o777)
+                os.replace(tmp,dest)
+        finally: tmp.unlink(missing_ok=True)
+    say('Saved',display_csv_path(dest),good)
 
-		if ! collection_detox_parse_episode_authority_row "$line" ep_code raw_title; then
-			((invalid+=1)) || :
-			continue
-		fi
+def repair(records):
+    say('Which Timing Map?')
+    for i,label in enumerate(('Intro','Outro','Both'),1): menu_option(i,label)
+    menu_option('0.','Return')
+    target=ask('Choose [1-3 | 0.=return]:')
+    if target not in ('1','2','3'): return
+    index={}
+    for p in videos():
+        try: code=extract(p.stem)[0]
+        except ValueError: continue
+        index.setdefault(code,[]).append(p.name)
+    for i,name in enumerate(('intro_map.csv','outro_map.csv'),1):
+        if target not in ('3',str(i)): continue
+        dest=Path(name)
+        if dest.is_file() and dest.samefile(path):
+            raise ValueError('Map and authority are the same file')
+        if not dest.is_file():
+            say('Missing map',name,warn)
+            continue
+        original=dest.read_bytes()
+        rows=list(csv.reader(io.StringIO(original.decode('utf-8-sig'),newline=''),strict=True))
+        changed=0
+        for r in rows:
+            if not r or r[0].lower()=='filename': continue
+            if len(r)<2:
+                raise ValueError('Invalid timing row in '+name)
+            try: code=extract(Path(r[0]).stem)[0]
+            except ValueError:
+                say('Skipped ambiguous or missing code',r[0],warn)
+                continue
+            if code not in records or len(index.get(code,[]))!=1:
+                say('Missing authority or non-unique file',r[0],warn)
+                continue
+            new=index[code][0]
+            if new!=r[0]:
+                if any(c in new for c in ',\r\n"'):
+                    say('Unsupported downstream map filename',new,warn)
+                    continue
+                say(r[0]+' -->',new,yellow)
+                r[0]=new
+                changed+=1
+        if not changed: say('No eligible changes',name,warn); continue
+        confirm('Apply %d filename repairs to %s?'%(changed,name))
+        write_rows(dest,rows,original)
 
-		season="${ep_code%%E*}"
+def record_text(row, sep):
+    if sep=='dot':
+        if len(row)!=1 or any(c in row[0] for c in '\r\n'):
+            raise ValueError('Expected a single complete name per line.')
+        return row[0]
+    stream=io.StringIO(newline='')
+    csv.writer(stream,delimiter=sep,lineterminator='\r\n').writerow(row)
+    return stream.getvalue()[:-2]
 
-		_title_ref["$ep_code"]="$raw_title"
-		_season_ref["$season"]=1
+def source_contents(original,source_rows,output,sep):
+    # Do not reserialize unchanged logical records. Preserve BOM, comments,
+    # blank lines, mixed line endings, quoting and spelling wherever untouched.
+    if source_rows==output: return original
+    if len(source_rows)!=len(output): raise ValueError('Unexpected change in record count.')
+    data=original.decode('utf-8-sig')
+    bom=b'\xef\xbb\xbf' if original.startswith(b'\xef\xbb\xbf') else b''
+    if sep=='dot':
+        pieces=[([line.strip()],line) for line in data.splitlines(keepends=True)]
+    else:
+        lines=io.StringIO(data,newline='').readlines()
+        reader=csv.reader(lines,delimiter=sep,strict=True)
+        pieces=[]
+        last=0
+        for row in reader:
+            pieces.append((row,''.join(lines[last:reader.line_num])))
+            last=reader.line_num
+    i=0
+    result=[]
+    for row,raw in pieces:
+        if not row or not any(v.strip() for v in row) or row[0].lstrip().startswith('#'):
+            result.append(raw)
+            continue
+        if i>=len(source_rows) or row!=source_rows[i]: raise ValueError('Source record tracking failed.')
+        if row==output[i]:
+            result.append(raw)
+        else:
+            ending=re.search(r'(\r\n|\n|\r)$',raw)
+            result.append(record_text(output[i],sep)+(ending[0] if ending else ''))
+        i+=1
+    if i!=len(output): raise ValueError('Source record tracking failed.')
+    contents=bom+''.join(result).encode('utf-8')
+    if split_rows(contents.decode('utf-8-sig'),sep)!=output: raise ValueError('CSV round trip failed.')
+    return contents
 
-		((loaded+=1)) || :
-	done < "$csv_file"
+def emit_authority(records,sep,mapping):
+    print(json.dumps([digest,sep,mapping]))
+    for code,(title,show,_,_) in records.items(): print(code,title,show,sep='\x1f')
 
-	_loaded_ref="$loaded"
-	_invalid_ref="$invalid"
-	(( loaded > 0 ))
+def edit_shared_name(text, value, title=False):
+    # Single-field episode names can contain all three roles. Keep the
+    # untouched identifier, extension and existing neighbouring separator.
+    leading=text[:len(text)-len(text.lstrip())]
+    trailing=text[len(text.rstrip()):]
+    text=text.strip()
+    extract(text)
+    m=pattern.search(text)
+    if title:
+        stem,ext=os.path.splitext(text)
+        if ext[1:].lower() not in extensions: stem,ext=text,''
+        rest=stem[m.end():]
+        delim=re.match(r'[ _.-]*',rest)[0] or '_'
+        return leading+stem[:m.end()]+delim+value+ext+trailing
+    before=text[:m.start()]
+    delim=re.search(r'[ _.-]+$',before)
+    after=re.match(r'[ _.-]+',text[m.end():])
+    separator=delim[0] if delim else (after[0] if after else '_')
+    return leading+(value+separator if value else '')+text[m.start():]+trailing
+
+def change_series(output,mapping,sep):
+    h,e,t,s,n=mapping
+    indexes=series_columns(s)
+    if len(indexes)>1:
+        say('Current CSV series',' | '.join(output[h][j-1] for j in indexes))
+        # A multi-column series must remain multi-column. Ask for its fields
+        # in the mapped order rather than flattening unknown source fields.
+        value=ask('Corrected series segments in mapped order (use the existing separator; blank=no prefix; 0.=return):',local_return=True)
+        fields=next(csv.reader([value],delimiter=sep,strict=True)) if value else ['']*len(indexes)
+        if len(fields)!=len(indexes): raise ValueError('Supply exactly %d series segments.'%len(indexes))
+        for row in output[h:]:
+            for j,field in zip(indexes,fields): row[j-1]=field
+        expected=' '.join(segments(field) for field in fields).strip()
+    else:
+        current=validate(output,mapping)
+        say('Current CSV series',next(iter(current.values()))[1])
+        show=ask('Corrected series prefix [blank=no prefix | 0.=return]:',local_return=True)
+        if indexes:
+            for row in output[h:]: row[indexes[0]-1]=show
+            expected=show
+        elif e==t:
+            # The source already stores its series within the complete name.
+            for row in output[h:]:
+                row[e-1]=edit_shared_name(row[e-1],show)
+            expected=segments(show)
+        elif not show:
+            # No series field. Remove an embedded prefix only if one exists.
+            for row in output[h:]:
+                if not n and extract(row[e-1])[1]:
+                    row[e-1]=edit_shared_name(row[e-1],'')
+            expected=''
+        else:
+            # An explicit prefix request with no series field requires a
+            # new field. Insert it before all existing fields, preserving
+            # their relative order and existing labels.
+            if h: output[0].insert(0,'show')
+            for row in output[h:]: row.insert(0,show)
+            mapping=[h,e+1,t+1,1,n+1 if n else 0]
+            expected=show
+    check=validate(output,mapping)
+    if any(r[1]!=expected for r in check.values()):
+        raise ValueError('The requested series cannot be represented by this layout without changing another field.')
+    return mapping
+
+def check_rearranged_interpretation(text,records,notify=False):
+    # A confidently readable but differently interpreted saved layout is
+    # unsafe after restart. An ambiguous layout can still use session guidance.
+    try:
+        _,_,fresh,_=inspect(text,None,automatic=True)
+    except (ValueError,csv.Error):
+        if notify:
+            say('This order may need guidance in a new session. Export a normalized copy if needed.',color=warn)
+    else:
+        if {k:v[:2] for k,v in records.items()}!={k:v[:2] for k,v in fresh.items()}:
+            raise ValueError('A new session would interpret this order differently. Keep the current order or export a normalized copy.')
+
+def rearrange_segments(output,mapping,sep):
+    h,e,t,s,n=mapping
+    width=len(output[0])
+    if width<2:
+        say('Only one segment is available. No rearrangement needed.',color=warn)
+        return mapping
+    if any(len(row)!=width for row in output):
+        raise ValueError('Inconsistent segment counts. Correct the source before rearranging.')
+    print(cyan+'========== REARRANGE CSV SEGMENTS =========='+reset,file=sys.stderr)
+    say('Current Segment Order:')
+    numbered_segments(output[h],mapping,sep)
+    say('Enter every segment number once, separated by spaces or commas.')
+    while True:
+        value=ask('Enter New Segment Order [0.=return]:',local_return=True)
+        tokens=value.replace(',',' ').split()
+        if len(tokens)==width and all(re.fullmatch('[0-9]{1,4}',v) for v in tokens):
+            order=list(map(int,tokens))
+            if sorted(order)==list(range(1,width+1)): break
+        say('Use each number from 1 to %d exactly once.'%width,color=warn)
+    if order==list(range(1,width+1)):
+        say('Segment order unchanged.',color=good)
+        return mapping
+    new_index={old:new for new,old in enumerate(order,1)}
+    new_s=[new_index[j] for j in s] if isinstance(s,list) else new_index[s] if s else 0
+    proposed_mapping=[h,new_index[e],new_index[t],new_s,new_index[n] if n else 0]
+    before=validate(output,mapping)
+    proposed=[[row[j-1] for j in order] for row in output]
+    after=validate(proposed,proposed_mapping)
+    if list((k,v[:2]) for k,v in before.items())!=list((k,v[:2]) for k,v in after.items()):
+        raise ValueError('Rearrangement would change the interpreted episode information.')
+    proposed_text='\n'.join(record_text(row,sep) for row in proposed)
+    check_rearranged_interpretation(proposed_text,after,notify=True)
+    say('Proposed Segment Order:')
+    # The same source segment keeps its color as it moves to its new position.
+    _,current_colors=segment_roles(width,mapping)
+    numbered_segments(proposed[h],proposed_mapping,sep,[current_colors[j-1] for j in order])
+    say('Proposed order staged. Save Corrected CSV to apply.',color=good)
+    output[:]=proposed
+    return proposed_mapping
+
+def establish(records,rows,mapping,sep):
+    global digest
+    output=[r[:] for r in rows]
+    rearranged=False
+    while not direct_save:
+        say('CSV contents only. No media filenames will change.')
+        h=mapping[0]
+        if h: say('Segment Names:',record_text(output[0],sep))
+        for i,row in enumerate(output[h:],1):
+            say('%d)'%i,record_text(row,sep))
+        for i,label in enumerate(('Save Corrected CSV','Edit Individual Episode Title','Set Series Prefix For All Records','Rearrange CSV Segments'),1):
+            menu_option(i,label)
+        menu_option('0.','Return')
+        pick=ask('Choose [1-4 | 0.=return]:')
+        if pick=='1':
+            verify()
+            contents=source_contents(source_bytes,rows,output,sep)
+            if contents!=source_bytes:
+                if rearranged:
+                    # Recheck the exact proposed bytes after any subsequent edits.
+                    try: check_rearranged_interpretation(contents.decode('utf-8-sig'),validate(output,mapping))
+                    except ValueError as err:
+                        say('Correction not applied',err,warn)
+                        continue
+                if Path(path).suffix.lower()!='.csv':
+                    raise ValueError('Select a CSV file for in-place repair; TSV is not replaced.')
+                # Return at confirmation goes back to the staged review.
+                try: confirm('Save Corrected CSV? Original Will Be Preserved.',local_return=True)
+                except MenuReturn: continue
+            break
+        proposed=[r[:] for r in output]
+        proposed_mapping=mapping
+        try:
+            if pick=='2':
+                token=ask('Episode record number [0.=return]:',local_return=True)
+                if not token.isdigit() or not 1<=int(token)<=len(output)-h:
+                    say('Invalid record number',color=warn); continue
+                row=proposed[h+int(token)-1]
+                _,e,t,_,_=mapping
+                current=list(validate(output,mapping).values())[int(token)-1][0]
+                say('Current CSV title',current)
+                title=ask('Corrected title [Enter=keep | 0.=return]:',local_return=True)
+                if title:
+                    if e==t: row[e-1]=edit_shared_name(row[e-1],title,title=True)
+                    else: row[t-1]=title
+                    actual=list(validate(proposed,mapping).values())[int(token)-1][0]
+                    if actual!=(segments(title) if e==t else title):
+                        raise ValueError('The requested title cannot be represented by this layout.')
+            elif pick=='3':
+                proposed_mapping=change_series(proposed,mapping,sep)
+            elif pick=='4':
+                proposed_mapping=rearrange_segments(proposed,mapping,sep)
+                rearranged=rearranged or proposed!=output or proposed_mapping!=mapping
+            else:
+                say('Choose a listed option.',color=warn); continue
+            validate(proposed,proposed_mapping)
+            output,mapping=proposed,proposed_mapping
+        except MenuReturn:
+            continue
+        except (ValueError,csv.Error) as err:
+            say('Correction not applied',err,warn)
+    records=validate(output,mapping)
+    dest=Path(path)
+    verify()
+    contents=source_contents(source_bytes,rows,output,sep)
+    if contents==source_bytes:
+        say('CSV is already valid. No corrections to save.',color=good)
+        say('Original CSV unchanged. No backup needed.',color=good)
+    else:
+        if dest.suffix.lower()!='.csv': raise ValueError('Select a CSV file for in-place repair; TSV is not replaced.')
+        verify()
+        write_rows(dest,output,source_bytes,contents,sep)
+        digest=hashlib.sha256(contents).hexdigest()
+        verify()
+        say('CSV naming authority repair complete.',color=good)
+    say('No media filenames have been changed.',color=good)
+    try:
+        _,_,automatic_records,_=inspect(contents.decode('utf-8-sig'),None,automatic=True)
+        automatically_readable={k:v[:2] for k,v in records.items()}=={k:v[:2] for k,v in automatic_records.items()}
+    except (ValueError,csv.Error):
+        automatically_readable=False
+    if automatically_readable:
+        say('Your CSV is ready for Rename Files Using CSV Authority.',color=good)
+    else:
+        say('Guided layout accepted for this session. Use Export Normalized Authority Copy if needed outside this session.',color=warn)
+    # Establishing a guided layout keeps its verified mapping for this
+    # session. No new authority file or persistent metadata is required.
+    emit_authority(records,sep,mapping)
+
+def export(records, rows, mapping):
+    h,e,t,s,n=mapping
+    extra=[i for i in range(len(rows[0])) if i+1 not in [e,t,n]+series_columns(s)] if rows else []
+    header=['episode_code','episode_title','show']
+    for i in extra:
+        label=rows[0][i] if h else 'field_%d'%(i+1)
+        header.append(label if label and label not in header else 'source_%d'%(i+1))
+    output=[header]+[[code,title,show]+[raw[i] for i in extra] for code,(title,show,_,raw) in records.items()]
+    if action=='auto':
+        a=ask('Season number')
+        b=ask('First episode [Enter=1]') or '1'
+        if not re.fullmatch('[0-9]{1,2}',a) or not re.fullmatch('[0-9]{1,3}',b):
+            raise ValueError('Invalid season or episode')
+        for i in range(int(b),1000):
+            code='S%02dE%02d'%(int(a),i)
+            title=ask(code+' title [Enter=finish, 0.=cancel]')
+            if not title: break
+            output.append([code,title,''])
+    if action=='edit':
+        say('Staging edits in a new copy. Blank at the code prompt finishes. 0. cancels.')
+        while True:
+            token=ask('Episode code to add or edit [S01E01]')
+            if not token: break
+            if not pattern.fullmatch(token): say('Invalid episode code',token,warn); continue
+            code=extract(token)[0]
+            row=next((r for r in output[1:] if r[0]==code),None)
+            if row:
+                say('Existing title',row[1])
+                confirm('Edit '+code+'?')
+            title=ask('Episode title')
+            if row: row[1]=title
+            else:
+                show=output[1][2] if len(output)>1 else ask('Series / show [blank allowed]')
+                output.append([code,title,show]+['']*len(extra))
+    confirmed=validate(output,[1,1,2,3,0])
+    if validate(output,guess(output))!=confirmed:
+        raise ValueError('Export cannot be reread unambiguously')
+    for row in output[1:]: say(row[0],row[2]+'  '+row[1])
+    dest=Path(args[0])
+    say('New authority copy',display_csv_path(dest))
+    confirm('Write %d validated records?'%(len(output)-1))
+    write_rows(dest,output)
+
+def run():
+    global digest, source_bytes
+    rows=[]
+    records={}
+    mapping=[1,1,2,3,0]
+    if path:
+        if Path(path).name.lower()=='detection_info.csv':
+            raise ValueError('Detection diagnostics are not episode naming authority')
+        data=Path(path).read_bytes()
+        source_bytes=data
+        digest=hashlib.sha256(data).hexdigest()
+        old=json.loads(saved) if saved else None
+        cache=old[1:] if old and old[0]==digest else None
+        if old and not cache:
+            if action=='authoritative':
+                say('CSV changed since the last selection. Interpreting the current contents.',color=warn)
+            else:
+                raise ValueError('Source changed. Analyze the CSV again.')
+        if action=='authoritative':
+            try:
+                rows,mapping,records,sep=inspect(data.decode('utf-8-sig'),cache,automatic=True)
+            except (ValueError,csv.Error) as err:
+                reason=str(err)
+                if 'Use Establish / Repair CSV Naming Authority' not in reason:
+                    reason+=' Use Establish / Repair CSV Naming Authority for guidance.'
+                raise ValueError(reason) from err
+        else:
+            rows,mapping,records,sep=inspect(data.decode('utf-8-sig'),cache)
+        verify()
+        if action in ('load','authoritative'):
+            emit_authority(records,sep,mapping)
+            return
+        if action=='establish':
+            establish(records,rows,mapping,sep)
+            return
+    if action=='repair':
+        if Path(path).name.lower() in ('intro_map.csv','outro_map.csv'):
+            raise ValueError('Select a separate episode authority file')
+        repair(records)
+        return
+    if action=='rebuild':
+        rows=[['episode_code','episode_title','show','full_name']]
+        for p in videos():
+            try: code,prefix,title=extract(p.stem)
+            except ValueError:
+                say('Skipped missing or ambiguous code',p.name,warn)
+                continue
+            if not title:
+                say('Skipped missing title',p.name,warn)
+                continue
+            rows.append([code,title.replace('_',' '),prefix,p.stem])
+        rows[1:]=sorted(rows[1:],key=lambda row:(int(row[0][1:3]),int(row[0][4:])))
+        records=validate(rows,mapping)
+    export(records,rows,mapping)
+try:
+    run()
+except (ValueError,OSError,csv.Error,OverflowError) as err:
+    say('Authority stopped',err,red)
+    sys.exit(1)
+except KeyboardInterrupt:
+    sys.exit(2)
+PYEP
 }
 
 collection_detox_scan_build_plan() {
@@ -9174,20 +10495,21 @@ collection_detox_scan_build_plan() {
 	local -a playlist_files=()
 	local -a unsupported_files=()
 
-	csv_file="$scan_root/episodes.csv"
-
-	if [[ -f "$csv_file" ]]; then
-		if collection_detox_load_episodes_csv \
-			"$csv_file" \
-			csv_titles \
-			csv_seasons \
-			csv_rows_loaded \
-			csv_rows_rejected; then
-			csv_status="ACCEPTED"
-		else
-			csv_status="REJECTED"
-		fi
-	fi
+    csv_file="$scan_root/episodes.csv"
+    if [[ -n "$EP_PATH" && "${EP_PATH%/*}" == "$scan_root" ]]; then csv_file="$EP_PATH"; fi
+    if [[ -f "$csv_file" ]]; then
+        echo -e "${YE} = = > CSV titles apply to this folder only. Nested folders receive DETOX only.${NC}"
+        if ask_yes_no " = = > Use episode titles from this folder? [1=yes | 2=detox only]: "; then
+            episode_load "$csv_file" || return 1
+            csv_status=ACCEPTED
+            csv_rows_loaded=${#EP_ORDER[@]}
+            for ep_code in "${EP_ORDER[@]}"; do
+                csv_titles[$ep_code]="${EP_TITLES[$ep_code]}"
+                csv_seasons[${ep_code%%E*}]=1
+            done
+            printf '%s\n' "$EP_PATH" "$EP_LAYOUT" > "$run_dir/episode_authority.snapshot" || return 1
+        fi
+    fi
 
 	printf '%s\n' "STATUS|OLD_PATH|NEW_PATH|SOURCE|REASON|NOTES" > "$plan_file"
 
@@ -9209,7 +10531,7 @@ collection_detox_scan_build_plan() {
 
 		((scanned+=1)) || :
 
-		base="$(basename "$file")"
+		base="$(basename -- "$file")"
 		stem="${base%.*}"
 		if [[ -z "$detected_show_prefix" ]]; then
 			detected_show_prefix="$(collection_detox_build_show_prefix "$stem")"
@@ -9228,9 +10550,12 @@ collection_detox_scan_build_plan() {
 	while IFS= read -r -d '' file; do
 		collection_detox_is_playlist_file "$file" && continue
 		collection_detox_is_supported_media_file "$file" || continue
-
-		dir="$(dirname "$file")"
-		base="$(basename "$file")"
+        if [[ "$file" == *"|"* || "$file" == *$'\n'* || "$file" == *$'\r'* ]]; then
+            printf '%s = = > Unsupported plan path %q%s\n' "$YE" "$file" "$NC"
+            continue
+        fi
+		dir="$(dirname -- "$file")"
+		base="$(basename -- "$file")"
 		ext="${base##*.}"
 		stem="${base%.*}"
 
@@ -9242,7 +10567,7 @@ collection_detox_scan_build_plan() {
 		if ep_code="$(collection_detox_extract_epcode "$stem" 2>/dev/null)"; then
 			season="${ep_code%%E*}"
 
-			if [[ "$csv_status" == "ACCEPTED" && -n "${csv_titles[$ep_code]:-}" && -n "${file_seasons[$season]:-}" ]]; then
+			if [[ "$dir" == "$scan_root" && "$csv_status" == "ACCEPTED" && -n "${csv_titles[$ep_code]:-}" && -n "${file_seasons[$season]:-}" ]]; then
 				show_prefix="$(collection_detox_build_show_prefix "$stem")"
 				raw_title="${csv_titles[$ep_code]}"
 
@@ -9253,7 +10578,7 @@ collection_detox_scan_build_plan() {
 				# - Title Case
 				detoxed_title="$(detox_title "$raw_title")"
 				detoxed_title="$(collection_detox_titlecase_words "$detoxed_title")"
-
+                [[ -n "$detoxed_title" ]] || { factory_filename_line "${YE} = = > [EMPTY TITLE] ${NC}" "$file"; continue; }
 				new_stem="${show_prefix}_${ep_code}_${detoxed_title}"
 				source="EPISODES_CSV"
 				rules="SxxExx normalized; title applied from episodes.csv; detox applied; title case applied"
@@ -9283,18 +10608,19 @@ collection_detox_scan_build_plan() {
 		reason="READY"
 		notes="$rules"
 
-		if [[ -e "$new_path" ]]; then
+        local planned_key="${new_path%/*}/$(factory_paths key "$new_path")"
+		if factory_occupied "$new_path" "$file"; then
 			status="SKIPPED_EXISTS"
 			reason="TARGET_EXISTS"
 			notes="Target already exists"
 			((exists_count+=1)) || :
-		elif [[ -n "${planned_targets[$new_path]:-}" ]]; then
+		elif [[ -n "${planned_targets[$planned_key]:-}" ]]; then
 			status="SKIPPED_COLLISION"
 			reason="PLAN_COLLISION"
 			notes="Another planned rename already targets this path"
 			((collision_count+=1)) || :
 		else
-			planned_targets["$new_path"]="$file"
+			planned_targets["$planned_key"]="$file"
 			basename_rewrite_map["$base"]="$new_base"
 			((pending+=1)) || :
 		fi
@@ -9362,7 +10688,7 @@ collection_detox_scan_build_plan() {
 		echo "          AUTHORITY SUMMARY"
 		echo "================================================"
 		echo
-		echo "episodes.csv:"
+		echo "Episode authority ($csv_file), root folder only:"
 		echo " $csv_status"
 
 		echo
@@ -9773,9 +11099,9 @@ run_collection_detox_scan_only() {
 	}
 
 	run_root="${COLLECTION_DETOX_ROOT:-${FACTORY_HOME:-.}/reports/COLLECTION_DETOX}"
-	run_dir="$(collection_detox_make_run_dir "$run_root")"
+	run_dir="$(collection_detox_make_run_dir "$run_root")" || { echo -e "${RE} = = > Cannot create report directory.${NC}"; pause; return 0; }
 
-	collection_detox_scan_build_plan "$scan_root" "$run_dir"
+    collection_detox_scan_build_plan "$scan_root" "$run_dir" || { pause; return 0; }
 
 	if ask_yes_no " = = > Review Collection Detox Reports Now? (y/n or 1/2): "; then
 		collection_detox_review_menu "$run_dir" "$scan_root"
@@ -9857,12 +11183,14 @@ factory_recovery_rows() {
         target_names+=("${pair#*|}")
     done
     factory_transform_rows "$1" source_names target_names recovery "${2:-}"
+    if [[ -z ${2:-} ]]; then factory_preview_checks "$1" source_names target_names strict || return 1; fi
 }
 
 
 detox_title() {
 	local raw="$1"
 	local cleaned
+    local roman_suffix="L|XLIX|XLVIII|XLVII|XLVI|XLV|XLIV|XLIII|XLII|XLI|XL|XXXIX|XXXVIII|XXXVII|XXXVI|XXXV|XXXIV|XXXIII|XXXII|XXXI|XXX|XXIX|XXVIII|XXVII|XXVI|XXV|XXIV|XXIII|XXII|XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I"
 
 	# ========================================================
 	# PHASE 1–4: CLEAN + SANITIZE
@@ -9895,8 +11223,8 @@ detox_title() {
 				| iconv -f utf8 -t ascii//TRANSLIT 2>/dev/null \
 				| sed 's/[^A-Za-z0-9_-]/_/g' \
 				| sed -E 's/([Pp][Aa][Rr][Tt])[_-]*([0-9]+)/Part\2/g' \
-				| sed -E 's/([Pp][Aa][Rr][Tt])[_-]*(I|II|III|IV|i|ii|iii|iv)([^A-Za-z0-9]|$)/Part\2\3/g' \
-				| sed -E 's/_+Part([0-9]+|I|II|III|IV|i|ii|iii|iv)$/-Part\1/g' \
+                | sed -E "s/(^|[_-])Part[_-]*($roman_suffix)([_-]|$)/\1Part\U\2\E\3/Ig" \
+                | sed -E "s/_+Part([0-9]+|$roman_suffix)$/-Part\1/g" \
 				| sed 's/__\+/_/g' \
 				| sed 's/^_//; s/_$//'
 		)"
@@ -9908,8 +11236,8 @@ detox_title() {
 				| sed 's/&/And/g' \
 				| sed 's/[^A-Za-z0-9_-]/_/g' \
 				| sed -E 's/([Pp][Aa][Rr][Tt])[_-]*([0-9]+)/Part\2/g' \
-				| sed -E 's/([Pp][Aa][Rr][Tt])[_-]*(I|II|III|IV|i|ii|iii|iv)([^A-Za-z0-9]|$)/Part\2\3/g' \
-				| sed -E 's/_+Part([0-9]+|I|II|III|IV|i|ii|iii|iv)$/-Part\1/g' \
+                | sed -E "s/(^|[_-])Part[_-]*($roman_suffix)([_-]|$)/\1Part\U\2\E\3/Ig" \
+                | sed -E "s/_+Part([0-9]+|$roman_suffix)$/-Part\1/g" \
 				| sed 's/__\+/_/g' \
 				| sed 's/^_//; s/_$//'
 		)"
@@ -9982,7 +11310,7 @@ preview_and_apply_plan_rows() {
 
 	local -a display_rows=()
 	local row_index=0
-	factory_recovery_rows display_rows
+	factory_recovery_rows display_rows || return 1
 	for plan_line in "${plan_rows[@]}"; do
 		((row_index+=1))
 		if [[ "$plan_line" != *"|"* ]]; then
@@ -10006,9 +11334,9 @@ preview_and_apply_plan_rows() {
 	if ! ask_yes_no " = = > Apply Recovery Renames Now? (y/n or 1/2): "; then
 		echo -e "${YELLOW} = = > Recovery Rename Apply Cancelled.${NC}"
 		echo
-		return 0
+        return 2
 	fi
-
+    episode_current || return 1
 	row_index=0
 	factory_recovery_rows display_rows ' = = > [RENAMED]'
 	for plan_line in "${plan_rows[@]}"; do
@@ -10028,13 +11356,13 @@ preview_and_apply_plan_rows() {
 			break
 		fi
 
-		if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$old_name" ]]; then
+        if factory_occupied "$new_name" "$old_name"; then
 			echo -e "${REB} = = > [TARGET EXISTS AT APPLY TIME]${NC} $new_name"
 			((failed+=1)) || :
 			break
 		fi
 
-		if mv -- "$old_name" "$new_name"; then
+		if factory_move "$old_name" "$new_name"; then
 			printf '%s\n' "${display_rows[row_index-1]}"
 			((applied+=1)) || :
 		else
@@ -10193,104 +11521,6 @@ collect_front_number_tagged_files() {
 	return 0
 }
 
-# =========================
-# #MARKER: RECOVERY MODE CSV READER (EPISODES.CSV)
-# =========================
-# PURPOSE:
-# - Read episodes.csv
-# - Validate row structure for Recovery Mode
-# - Preserve CSV row order as the pairing authority
-#
-# ACCEPTED ROW SHAPE:
-# - S01E01,The_Bonding
-# - S01E02,Another_Title
-#
-# OPTIONAL HEADER:
-# - episode_code,title
-#
-# OUTPUT:
-# - Prints: row_number|episode_code|title
-# - Return 0 on success
-# - Return 1 on ANY validation failure
-# =========================
-read_episodes_csv_rows() {
-	local file="${1:-episodes.csv}"
-	local -a parsed_rows=()
-	local -A seen_codes=()
-
-	local line row_num=0
-	local row_key ep_code title
-	local first_code="" last_code=""
-	local header_skipped=0
-
-	if [[ ! -f "$file" ]]; then
-		echo -e "${REB} = = > [MISSING EPISODE CSV]${NC} ${YELLOW}$file${NC}" >&2
-		return 1
-	fi
-
-	while IFS= read -r line || [[ -n "$line" ]]; do
-		line="${line%$'\r'}"
-		[[ -z "${line//[[:space:]]/}" ]] && continue
-
-		if (( header_skipped == 0 )); then
-			case "${line,,}" in
-				episode_code,title|code,title|episode,title|sxxexx,title|id,title)
-					header_skipped=1
-					continue
-					;;
-			esac
-			header_skipped=1
-		fi
-
-		row_key="${line%%,*}"
-		title="${line#*,}"
-
-		row_key="$(printf '%s' "$row_key" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-		title="$(printf '%s' "$title" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-
-		ep_code="$(printf '%s\n' "$row_key" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
-
-		if [[ -z "$ep_code" ]]; then
-			echo -e "${REB} = = > [NO SxxExx IN CSV KEY]${NC} ${YELLOW}$row_key${NC}" >&2
-			return 1
-		fi
-
-		if [[ -z "${title//[[:space:]]/}" ]]; then
-			echo -e "${REB} = = > [BLANK TITLE]${NC} ${YELLOW}$ep_code${NC}" >&2
-			return 1
-		fi
-
-		if [[ -n "${seen_codes[$ep_code]:-}" ]]; then
-			echo -e "${REB} = = > [DUPLICATE EPISODE CODE]${NC} ${YELLOW}$ep_code${NC}" >&2
-			return 1
-		fi
-		seen_codes[$ep_code]=1
-
-		((row_num+=1)) || :
-
-		[[ -z "$first_code" ]] && first_code="$ep_code"
-		last_code="$ep_code"
-
-		parsed_rows+=("${row_num}|${ep_code}|${title}")
-	done < "$file"
-
-	if (( ${#parsed_rows[@]} == 0 )); then
-		echo -e "${REB} = = > [NO EPISODE CSV ROWS AVAILABLE]${NC}" >&2
-		return 1
-	fi
-
-	echo -e "${CYAN}================================================${NC}" >&2
-	echo -e "${CYAN}        RECOVERY MODE CSV READER SUMMARY        ${NC}" >&2
-	echo -e "${CYAN}================================================${NC}" >&2
-	factory_filename_line "${CYAN} = = > CSV File:${NC} " "$file" >&2
-	echo -e "${CYAN} = = > Episode Rows Loaded:${NC} ${YELLOW}${#parsed_rows[@]}${NC}" >&2
-	echo -e "${CYAN} = = > First Episode Code:${NC} ${YELLOW}$first_code${NC}" >&2
-	echo -e "${CYAN} = = > Last Episode Code:${NC} ${YELLOW}$last_code${NC}" >&2
-	echo >&2
-
-	printf '%s\n' "${parsed_rows[@]}"
-	return 0
-}
 
 # =========================
 # #MARKER: RECOVERY MODE RENAME PLAN BUILDER
@@ -10331,13 +11561,17 @@ build_recovery_rename_plan() {
 	# --------------------------------------------------------
 	# COLLECT BOTH ORDERED STREAMS
 	# --------------------------------------------------------
-	mapfile -t file_rows < <(collect_front_number_tagged_files)
+    local tagged
+    tagged="$(collect_front_number_tagged_files)" || return 1
+    mapfile -t file_rows <<< "$tagged"
 	if (( ${#file_rows[@]} == 0 )); then
 		echo -e "${REB} = = > [NO TAGGED FILE ROWS AVAILABLE]${NC}" >&2
 		return 1
 	fi
 
-	mapfile -t csv_rows < <(read_episodes_csv_rows "$csv_file")
+    local authority_rows
+    authority_rows="$(read_episodes_csv_rows "$csv_file")" || return 1
+    mapfile -t csv_rows <<< "$authority_rows"
 	if (( ${#csv_rows[@]} == 0 )); then
 		echo -e "${REB} = = > [NO EPISODE CSV ROWS AVAILABLE]${NC}" >&2
 		return 1
@@ -10418,7 +11652,7 @@ build_recovery_rename_plan() {
 		# ----------------------------------------------------
 		# EXISTING TARGET COLLISION
 		# ----------------------------------------------------
-		if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$old_name" ]]; then
+        if factory_occupied "$new_name" "$old_name"; then
 			echo -e "${REB} = = > [TARGET EXISTS]${NC} $new_name" >&2
 			return 1
 		fi
@@ -10437,10 +11671,6 @@ build_recovery_rename_plan() {
 	echo -e "${CYAN} = = > Planned Renames     :${NC} ${#plan_rows[@]}" >&2
 	echo >&2
 
-	local -a display_rows=()
-	factory_recovery_rows display_rows
-	printf '%s\n' "${display_rows[@]}" >&2
-	echo >&2
 
 	# --------------------------------------------------------
 	# FINAL OUTPUT CONTRACT
@@ -10448,131 +11678,6 @@ build_recovery_rename_plan() {
 	printf '%s\n' "${plan_rows[@]}"
 
 	return 0
-}
-
-# =========================
-# #MARKER: RECOVERY MODE PREVIEW + APPLY RENAME PLAN
-# =========================
-# PURPOSE:
-# - Read old|new rename plan from build_recovery_rename_plan()
-# - Show a clear preview
-# - Ask for confirmation
-# - Apply renames safely
-#
-# INPUT:
-# - build_recovery_rename_plan() output:
-#     old_filename|new_filename
-#
-# OUTPUT:
-# - Applies mv only after confirmation
-# - Return 0 on success / clean cancel
-# - Return 1 on malformed or runtime failure
-# =========================
-preview_and_apply_recovery_rename_plan() {
-
-	local -a plan_rows=()
-	local plan_line
-	local old_name new_name
-
-	local applied=0
-	local failed=0
-
-	# --------------------------------------------------------
-	# BUILD / CAPTURE PLAN
-	# --------------------------------------------------------
-	mapfile -t plan_rows < <(build_recovery_rename_plan)
-
-	if (( ${#plan_rows[@]} == 0 )); then
-		echo -e "${REB} = = > [NO RENAME PLAN FOUND]${NC}"
-		return 1
-	fi
-
-	# --------------------------------------------------------
-	# PREVIEW
-	# --------------------------------------------------------
-	clear
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}        RECOVERY MODE RENAME PREVIEW            ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-
-	local -a display_rows=()
-	local row_index=0
-	factory_recovery_rows display_rows
-	for plan_line in "${plan_rows[@]}"; do
-		((row_index+=1))
-		if [[ "$plan_line" != *"|"* ]]; then
-			echo -e "${REB} = = > [MALFORMED PLAN ROW]${NC} $plan_line"
-			return 1
-		fi
-
-		old_name="${plan_line%%|*}"
-		new_name="${plan_line#*|}"
-
-		if [[ -z "$old_name" || -z "$new_name" || "$old_name" == "$new_name" && ! -e "$old_name" ]]; then
-			echo -e "${REB} = = > [MALFORMED PLAN ROW]${NC} $plan_line"
-			return 1
-		fi
-
-		printf '%s\n' "${display_rows[row_index-1]}"
-	done
-	echo
-
-	# --------------------------------------------------------
-	# CONFIRM
-	# --------------------------------------------------------
-	if ! ask_yes_no " = = > Apply Recovery Renames Now? (y/n or 1/2): "; then
-		echo -e "${YELLOW} = = > Recovery Rename Apply Cancelled.${NC}"
-		echo
-		return 0
-	fi
-
-	# --------------------------------------------------------
-	# APPLY
-	# --------------------------------------------------------
-	row_index=0
-	factory_recovery_rows display_rows ' = = > [RENAMED]'
-	for plan_line in "${plan_rows[@]}"; do
-		((row_index+=1))
-		old_name="${plan_line%%|*}"
-		new_name="${plan_line#*|}"
-
-		# Source must still exist right now
-		if [[ ! -f "$old_name" ]]; then
-			echo -e "${REB} = = > [SOURCE MISSING]${NC} $old_name"
-			((failed+=1)) || :
-			break
-		fi
-
-		# Target must not now exist unless it is the same path
-		if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$old_name" ]]; then
-			echo -e "${REB} = = > [TARGET EXISTS AT APPLY TIME]${NC} $new_name"
-			((failed+=1)) || :
-			break
-		fi
-
-		if mv -- "$old_name" "$new_name"; then
-			printf '%s\n' "${display_rows[row_index-1]}"
-			((applied+=1)) || :
-		else
-			echo -e "${REB} = = > [RENAME FAILED]${NC} $old_name"
-			((failed+=1)) || :
-			break
-		fi
-	done
-
-	# --------------------------------------------------------
-	# APPLY SUMMARY
-	# --------------------------------------------------------
-	echo
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}         RECOVERY MODE APPLY SUMMARY            ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN} = = > Renames Applied:${NC} $applied"
-	echo -e "${CYAN} = = > Failures       :${NC} $failed"
-	echo
-
-	(( failed == 0 ))
 }
 
 # =========================
@@ -10638,7 +11743,9 @@ build_recovery_tail_match_plan() {
 		return 1
 	fi
 
-	mapfile -t csv_rows < <(read_episodes_csv_rows "$csv_file")
+    local authority_rows
+    authority_rows="$(read_episodes_csv_rows "$csv_file")" || return 1
+    mapfile -t csv_rows <<< "$authority_rows"
 	if (( ${#csv_rows[@]} == 0 )); then
 		echo -e "${REB} = = > [NO EPISODE CSV ROWS AVAILABLE]${NC}" >&2
 		return 1
@@ -10782,7 +11889,7 @@ build_recovery_tail_match_plan() {
 			fi
 			planned_targets[$new_name]=1
 
-			if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$f" ]]; then
+        if factory_occupied "$new_name" "$f"; then
 				echo -e "${REB} = = > [TARGET EXISTS]${NC} ${WHITE}$new_name${NC}" >&2
 				return 1
 			fi
@@ -10855,7 +11962,7 @@ build_recovery_tail_match_plan() {
 		fi
 		planned_targets[$new_name]=1
 
-		if [[ ( -e "$new_name" || -L "$new_name" ) && "$new_name" != "$f" ]]; then
+        if factory_occupied "$new_name" "$f"; then
 			echo -e "${REB} = = > [TARGET EXISTS]${NC} ${WHITE}$new_name${NC}" >&2
 			return 1
 		fi
@@ -10872,10 +11979,6 @@ build_recovery_tail_match_plan() {
 	echo -e "${CYAN} = = > Planned Renames:${NC} ${YELLOW}${#plan_rows[@]}${NC}" >&2
 	echo >&2
 
-	local -a display_rows=()
-	factory_recovery_rows display_rows
-	printf '%s\n' "${display_rows[@]}" >&2
-	echo >&2
 
 	printf '%s\n' "${plan_rows[@]}"
 	return 0
@@ -10905,24 +12008,11 @@ ui_show_folder_state_snapshot() {
 
 	cwd="$(pwd)"
 	drive_display="$(get_drive_display "$cwd")"
-	cwd_display="$(trim_working_path_display "$cwd" 3)"
+	cwd_display="$(trim_working_path_display "$cwd" 3 directory)"
 
 	echo -e "${GREEN} = = > Working Drive/Folder:${NC} [${YELLOW}$drive_display${NC}] ${YELLOW}$cwd_display${NC}"
 
-	free_gb=$(df -BG . | awk 'NR==2 {gsub("G","",$4); print $4}')
-
-	if (( free_gb < 20 )); then
-		free_color=$RED
-	elif (( free_gb < 50 )); then
-		free_color=$YELLOW
-	else
-		free_color=$GREEN
-	fi
-
-	read -r free total <<< "$(df -h . | awk 'NR==2 {print $4, $2}')"
-
-	echo -e "${free_color} = = > $free${NC} ${YELLOW}<-- Total${NC}"
-	echo -e "${free_color} = = >  ^ Free Space${NC}"
+    factory_disk_display
 	echo
 
 	shopt -s nullglob nocaseglob
@@ -11036,7 +12126,7 @@ ui_show_cleanup_target_snapshot() {
 	echo
 	echo -e "${CYAN} = = > Temp / junk targets:${NC} ${YELLOW}${#temp_targets[@]}${NC}"
 	echo -e "${CYAN} = = > Template targets:${NC} ${YELLOW}${#template_targets[@]}${NC}"
-	echo -e "${CYAN} = = > Detection map / CSV targets:${NC} ${YELLOW}${#detect_targets[@]}${NC}"
+	echo -e "${CYAN} = = > Timing map targets:${NC} ${YELLOW}${#detect_targets[@]}${NC}"
 	echo -e "${CYAN} = = > Finished SMC outputs:${NC} ${YELLOW}${#finished_targets[@]}${NC}"
 }
 
@@ -11078,7 +12168,7 @@ show_space_overview() {
 
 	cwd="$(pwd)"
 	drive_display="$(get_drive_display "$cwd")"
-    cwd_display="$(trim_working_path_display "$cwd" 3)"
+    cwd_display="$(trim_working_path_display "$cwd" 3 directory)"
 
 	echo -e "${CYAN}================================================${NC}"
 	echo -e "${CYAN}        SPACE OVERVIEW / WORKING CONTEXT         ${NC}"
@@ -11088,20 +12178,7 @@ show_space_overview() {
 	echo -e "${GREEN} = = > Working Drive/Folder:${NC} [${YELLOW}$drive_display${NC}] ${YELLOW}$cwd_display${NC}"
 
 	# Disk free (reuse existing logic style)
-	free_gb=$(df -BG . | awk 'NR==2 {gsub("G","",$4); print $4}')
-
-	if (( free_gb < 20 )); then
-		free_color=$RED
-	elif (( free_gb < 50 )); then
-		free_color=$YELLOW
-	else
-		free_color=$GREEN
-	fi
-
-	read -r free total <<< "$(df -h . | awk 'NR==2 {print $4, $2}')"
-
-    echo -e "${free_color} = = > $free${NC} ${YELLOW}<-- Total${NC}"
-    echo -e "${free_color} = = >  ^ Free Space${NC}"
+    factory_disk_display
 
 	# Working dir size
 	wd_size="$(get_folder_size_human ".")"
@@ -11348,18 +12425,7 @@ ensure_intro_template_dir() {
 # OUTPUT:
 # - Same Text With Each Word Uppercased On First Letter And Lowercased After
 #
-titlecase_words() {
-  awk '{
-    for(i=1;i<=NF;i++){
-      w=$i
-      if(w ~ /^[Ss][0-9][0-9][Ee][0-9][0-9]$/) { w=toupper(w) } else if(length(w)>0 && w !~ /^(II|III|IV|V|VI|VII|VIII|IX|X|XX|XXX|X(II|III|IV|V|VI|VII|VIII|IX|I)|XX(II|III|IV|V|VI|VII|VIII|IX|I)|XXX(II|III|IV|V|VI|VII|VIII|IX|I))$/ && w !~ /^Part[IVX]+$/ && w !~ /-Part[IVX]+$/){
-        w=toupper(substr(w,1,1)) tolower(substr(w,2))
-      }
-      $i=w
-    }
-    print
-  }'
-}
+titlecase_words() { factory_title_words display; }
 
 # Make Displayed TitleBar Title that ur player shows up in the titlebar 
 
@@ -11401,7 +12467,7 @@ make_title_from_filename() {
 	# - S04E18_E19_Title
 	# ========================================================
 
-	base="$(basename "$base")"
+	base="$(basename -- "$base")"
 	base="$(strip_workflow_prefixes "$base")"
 	base="$(echo "$base" | sed -E 's/_+/_/g; s/^_+//; s/_+$//')"
 
@@ -11434,24 +12500,12 @@ show_working_folder_and_disk_free() {
 
     cwd="$(pwd)"
     drive_display="$(get_drive_display "$cwd")"
-    cwd_display="$(trim_working_path_display "$cwd" 3)"
+    cwd_display="$(trim_working_path_display "$cwd" 3 directory)"
 
     echo -e "${GREEN} = = > Working Drive/Folder:${NC} [${YELLOW}$drive_display${NC}] ${YELLOW}$cwd_display${NC}"
 
     # Disk space (important due to copy/processing growth)
-    free_gb=$(df -BG . | awk 'NR==2 {gsub("G","",$4); print $4}')
-
-    if (( free_gb < 20 )); then
-        free_color=$RED
-    elif (( free_gb < 50 )); then
-        free_color=$YELLOW
-    else
-        free_color=$GREEN
-    fi
-
-    read -r free total <<< "$(df -h . | awk 'NR==2 {print $4, $2}')"
-
-    echo -e "${CYAN} = = > Disk Free:${NC} ${free_color}$free${NC} Free / ${YELLOW}$total${NC} Total"
+    factory_disk_display
 }
 
 trim_mount_source_display() {
@@ -11502,6 +12556,42 @@ trim_working_path_display() {
 
 	[[ -z "$path" ]] && return 0
 
+	if [[ "${3:-}" == file || "${3:-}" == directory ]]; then
+		local abs probe mount rel limit=4
+		local -a context_parts=()
+		abs="$(realpath -ms -- "$path" 2>/dev/null)" || { printf '%s\n' "$path"; return 0; }
+		probe="$abs"
+		while [[ ! -e "$probe" && "$probe" != / ]]; do probe="$(dirname -- "$probe")"; done
+		mount=""
+		if have_cmd findmnt; then
+			mount="$(findmnt -n -o TARGET --target "$probe" 2>/dev/null || true)"
+		fi
+		rel="${abs#/}"
+		if [[ -n "$mount" && "$mount" != / ]]; then
+			if [[ "$abs" == "$mount" ]]; then
+				rel=""
+			elif [[ "$abs" == "$mount"/* ]]; then
+				rel="${abs#"$mount"/}"
+			fi
+		elif [[ -z "$mount" ]]; then
+			# Retain the existing Linux mount root convention when mount discovery is unavailable.
+			case "$abs" in
+				/mnt/*/*) rel="${abs#/mnt/*/}" ;;
+				/media/*/*) rel="${abs#/media/*/}" ;;
+			esac
+		fi
+		[[ "${3:-}" == file ]] && limit=5
+		IFS=/ read -r -a context_parts <<< "$rel"
+		local IFS=/
+		if (( ${#context_parts[@]} > limit )); then
+			printf '.../%s\n' "${context_parts[*]: -limit}"
+		else
+			printf '%s\n' "${rel:-.}"
+		fi
+		return 0
+	fi
+
+
 	# Prefer meaningful Factory-relative paths first.
 	case "$path" in
 		"$FACTORY_WORKDIR"/*)
@@ -11544,10 +12634,20 @@ trim_working_path_display() {
 	fi
 
 	if (( ${#parts[@]} >= start_seg )); then
-		printf '/%s\n' "$(printf '%s/' "${parts[@]:$((start_seg-1))}" | sed 's:/$::')"
+        local IFS='/'
+        printf '/%s\n' "${parts[*]:$((start_seg-1))}"
 	else
 		printf '%s\n' "$path"
 	fi
+}
+
+# User-facing file context only. Preserve the real path for every filesystem operation.
+factory_context_path() {
+	local path="$1" probe="$1" absolute
+	absolute="$(realpath -ms -- "$path" 2>/dev/null)" || absolute="$path"
+	probe="$absolute"
+	while [[ ! -e "$probe" && "$probe" == /* && "$probe" != / ]]; do probe="$(dirname -- "$probe")"; done
+	printf '[%s] %s\n' "$(get_drive_display "$probe")" "$(trim_working_path_display "$absolute" 3 file)"
 }
 
 # =========================
@@ -11577,7 +12677,7 @@ get_file_duration_seconds() {
 	ffprobe -v error \
 		-show_entries format=duration \
 		-of default=noprint_wrappers=1:nokey=1 \
-		"$file" 2>/dev/null |
+		-- "$file" 2>/dev/null |
 	awk '{printf "%.3f", $1}'
 }
 
@@ -11706,6 +12806,7 @@ load_intro_template_fingerprint() {
 
 build_audio_waveform_fingerprint() {
 	local template="$1"
+    factory_media_input "$template" || return 1
 	local fingerprint="${template%.*}.audiofp.csv"
 	local tmp_raw=""
 
@@ -11715,7 +12816,7 @@ build_audio_waveform_fingerprint() {
 		return 0
 	fi
 
-	tmp_raw="$(mktemp "${TMPDIR:-/tmp}/factory_audio_template.XXXXXX.raw")" || return 1
+	tmp_raw="$(mktemp -- "${TMPDIR:-/tmp}/factory_audio_template.XXXXXX.raw")" || return 1
 
 	echo -e "${CYAN} = = > Fingerprint Pass 6:${NC} ${YELLOW}Audio Waveform Signature...${NC}"
 
@@ -11830,6 +12931,7 @@ PY
 
 run_audio_waveform_witness() {
 	local episode="$1"
+    factory_media_input "$episode" || return 1
 	local visual_start="$2"
 	local template="$3"
 
@@ -11868,7 +12970,7 @@ run_audio_waveform_witness() {
 		printf "%.3f", d+3.0
 	}')"
 
-	tmp_raw="$(mktemp "${TMPDIR:-/tmp}/factory_audio_witness.XXXXXX.raw")" || return 0
+	tmp_raw="$(mktemp -- "${TMPDIR:-/tmp}/factory_audio_witness.XXXXXX.raw")" || return 0
 
 	if ! ffmpeg \
 		-hide_banner \
@@ -12107,7 +13209,7 @@ run_intro_template_fingerprint_report() {
 	local approved_template="${1:-}"
 
 	if ! require_fingerprint_feature report "Fingerprint Report"; then
-		if [[ -z "$approved_template" ]]; then pause; fi
+
 		return 1
 	fi
 
@@ -12171,19 +13273,20 @@ run_intro_template_fingerprint_report() {
 			template="${templates[$((choice - 1))]}"
 		fi
 	fi  # explicit approved template bypasses the normal picker
+    factory_media_input "$template" || return 1
 
 	duration="$(get_file_duration_seconds "$template" 2>/dev/null || true)"
 
 	if [[ -z "$duration" || ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
 		echo -e "${REB} = = > Could Not Read Template Duration.${NC}"
-		pause
+
 		return 1
 	fi
 
-	template_base="$(basename "${template%.*}")"
+	template_base="$(basename -- "${template%.*}")"
 	report="$(dirname -- "$template")/${template_base}.fingerprint.txt"
 
-	tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/factory_intro_fingerprint.XXXXXX")"
+	tmpdir="$(mktemp -d -- "${TMPDIR:-/tmp}/factory_intro_fingerprint.XXXXXX")"
 	scene_csv="$tmpdir/scenes.csv"
 	sensitive_scene_csv="$tmpdir/scenes_sensitive.csv"
 	dark_scene_csv="$tmpdir/scenes_dark.csv"
@@ -12467,7 +13570,7 @@ PY
 		"$content_scene_csv" \
 		"$temporal_signature" \
 		"$black_log" \
-		"$report_temp" <<'PY'
+		"$report_temp" "$YELLOW" "$NC" <<'PY'
 import csv
 import sys
 from pathlib import Path
@@ -12983,8 +14086,8 @@ report_path.write_text(
     "\n".join(lines) + "\n"
 )
 
-print(times_csv(auto_a))
-print(times_csv(auto_b))
+print(sys.argv[10]+times_csv(auto_a)+sys.argv[11])
+print(sys.argv[10]+times_csv(auto_b)+sys.argv[11])
 PY
 
 	local py_status=$?
@@ -13003,6 +14106,7 @@ PY
 	echo -e "${GREEN}       $(factory_display_path "$report")${NC}"
 	echo -e "${GR} = = > All Applicable Fingerprint Passes Completed Successfully.${NC}"
 	echo
+	if [[ -z "$approved_template" ]]; then pause; fi
 	return 0
 }
 
@@ -13373,18 +14477,24 @@ auto_anchor_csv_from_seconds() {
 
 auto_outro_multikey_anchor_csv() {
 	local pattern="${1:-$OUTRO_TEMPLATE_GLOB}"
-	local fallback="${2:-${OUTRO_ANCHOR_SECONDS:-8,12,16}}"
+	local fallback="${2:-${OUTRO_ANCHOR_SECONDS:-auto}}"
 	local tolerance="${OUTRO_MULTIKEY_DURATION_TOLERANCE_SECONDS:-1.0}"
 
 	local -a templates=()
 	local template duration
 	local stats count min_d max_d avg_d spread
 
+    if [[ "${fallback,,}" != auto ]]; then
+        printf '%s\n' "$fallback"
+        return 0
+    fi
+    fallback=auto
+
 	mapfile -t templates < <(outro_template_list "$pattern")
 
 	if (( ${#templates[@]} == 0 )); then
 		echo -e "${YE} = = > AUTO Outro Anchors: No Outro Templates Found For:${NC} ${YELLOW}$pattern${NC}" >&2
-		printf '%s\n' "$fallback"
+		printf '%s\n' "8,12,16"
 		return 0
 	fi
 
@@ -13419,7 +14529,7 @@ auto_outro_multikey_anchor_csv() {
 		'
 	)" || {
 		echo -e "${YE} = = > AUTO Outro Anchors: Could Not Read MultiKey Durations. Falling Back.${NC}" >&2
-		printf '%s\n' "$fallback"
+		printf '%s\n' "8,12,16"
 		return 0
 	}
 
@@ -13428,7 +14538,7 @@ auto_outro_multikey_anchor_csv() {
 	if awk -v s="$spread" -v t="$tolerance" 'BEGIN { exit !(s <= t) }'; then
 		echo -e "${CYAN} = = > Outro MultiKey Templates:${NC} ${YELLOW}${#templates[@]}${NC}" >&2
 		echo -e "${CYAN} = = > Outro Duration Spread:${NC} ${YELLOW}${spread}s${NC} ${CYAN}(tolerance ${tolerance}s)${NC}" >&2
-		auto_anchor_csv_from_seconds "$avg_d" "outro" "$fallback"
+		auto_anchor_csv_from_seconds "$avg_d" "outro" "8,12,16"
 		return 0
 	fi
 
@@ -13439,7 +14549,7 @@ auto_outro_multikey_anchor_csv() {
 	if [[ -n "$template" ]]; then
 		auto_anchor_csv_from_duration "$template" "outro" "$fallback"
 	else
-		printf '%s\n' "$fallback"
+		printf '%s\n' "8,12,16"
 	fi
 }
 
@@ -13566,18 +14676,18 @@ to_seconds() {
     # ============================================================
     # PURPOSE:
     # - Detect Required And Optional Tools Early.
-    # - Fail Fast On True Hard Requirements.
+    # - Recheck tool readiness before entering affected operations.
     # - Explain Clearly What Each Missing Tool Is For.
     # - Give The User A Copyable Install Command Instead Of A Dead-End Error.
     #
     # DESIGN:
-    # - HARD REQUIRED Tools Stop The Script If Missing.
+    # - Unavailable tools block affected operations at their menu entries.
     # - OPTIONAL Tools Do NOT Stop The Script Globally.
     # - OPTIONAL Tool Presence Is Recorded In Feature Flags For Later Missions.
     # - Mission-Specific Checks May Still Happen Later For Better Guidance.
     #
     # WHY BOTH GLOBAL + LOCAL CHECKS EXIST:
-    # - Global Check Prevents Confusing Half-Starts On Machines Missing Basics.
+    # - Startup reports limited capabilities and keeps the menus available.
     # - Local Checks Let Specialized Missions Explain Exactly What They Need.
     # - This Keeps The Script Friendly On Mixed / Partial Installs.
     #
@@ -13628,7 +14738,7 @@ show_global_dependency_help_wall() {
 	printf '%b' "$BW"
 	cat <<'EOF'
 
-	CORE INSTALL (startup):
+	RECOMMENDED TOOLS (features checked individually):
 	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3
 
 	FULL INSTALL (recommended, includes optional features):
@@ -13649,7 +14759,10 @@ show_global_dependency_help_wall() {
 	-----------------------------------------------------------------------------------------
 	df:           Disk Space Reporter So The Script Can Warn About Free Space.
 	-----------------------------------------------------------------------------------------
-	python3:      Needed For Python-Based Helper Paths And Related Tooling.
+	python3:      Python 3.8+ for path safety, CSV processing and media helpers.
+    sha256sum:    Checks approved CSV content before applying rename plans.
+    timeout:      Bounds diagnostic scans. Both tools come with GNU coreutils.
+    Use Main 1 > 4 > 4 to refresh this report after installing tools.
 	-----------------------------------------------------------------------------------------
 	pipx:         The Safe "Bubble" Environment For Python Apps Like Scenedetect.
 	-----------------------------------------------------------------------------------------
@@ -13670,7 +14783,7 @@ show_global_dependency_help_wall() {
 	Fingerprint:  imagehash, cv2, PIL, scipy, pywt unlock visual hash features; not startup requirements.
 	-----------------------------------------------------------------------------------------
 
-	CORE INSTALL (startup):
+	RECOMMENDED TOOLS (features checked individually):
 	sudo apt update && sudo apt install -y ffmpeg bc gawk sed grep coreutils python3
 
 	FULL INSTALL (recommended, includes optional features):
@@ -13701,27 +14814,6 @@ EOF
     # - Keep dependency output consistent and readable.
     # - Separate hard-fail reporting from optional-warning reporting.
     # ============================================================
-print_missing_required_dep() {
-	local dep="$1"
-	echo -e "${RE}============================================================${NC}"
-	echo -e "${REB} = = > MISSING REQUIRED DEPENDENCY${NC}"
-	echo -e "${RE}------------------------------------------------------------${NC}"
-	echo -e "${YELLOW} = = > $dep${NC}"
-	echo -e "${YELLOW} = = > Factory Cannot Run Until This Is Installed${NC}"
-	echo -e "${RE}============================================================${NC}"
-	echo
-
-	# --------------------------------------------------------
-	# Only ask once per run
-	# --------------------------------------------------------
-	if [[ -z "${_DEP_HELP_SHOWN:-}" ]]; then
-		_DEP_HELP_SHOWN=1
-		if ask_yes_no " = = > Show Install / Help Wall? (y/n or 1/2): "; then
-			show_global_dependency_help_wall
-		fi
-	fi
-}
-
 print_missing_optional_dep() {
 	local dep="$1"
 	local why="$2"
@@ -13743,38 +14835,72 @@ print_missing_optional_dep() {
 	fi
 }
 
-    # ============================================================
-    # #MARKER: HARD REQUIRED GLOBAL DEPENDENCY CHECK
-    # ============================================================
-    # PURPOSE:
-    # - These are required for the general factory experience to behave correctly.
-    # - If any are missing, stop immediately and show the install/help wall.
-    #
-    # NOTE:
-    # - Keep this list focused on tools broadly relied on across the factory.
-    # - Optional helpers belong in the optional discovery pass below.
-    # ============================================================
-check_required_dependencies_or_die() {
-	local missing_any=0
-	local dep
+# #MARKER: FEATURE DEPENDENCIES
+# Exercise commands with harmless input. Never install software or create a
+# temporary media file during discovery. Recheck relevant tools on entry.
+FACTORY_CAPABILITIES=(ffmpeg ffprobe bc awk sed grep df python3 sha256sum)
+factory_capable() {
+    local tool=$1 result
+    have_cmd "$tool" || return 1
+    case "$tool" in
+        ffmpeg|ffprobe) result=$("$tool" -version) && [[ $result == "$tool version "* ]] ;;
+        bc) result=$(bc -l <<< '2+3') && [[ $result == 5 ]] ;;
+        awk) result=$(awk 'BEGIN {print 5}') && [[ $result == 5 ]] ;;
+        sed) result=$(sed 's/a/b/' <<< a) && [[ $result == b ]] ;;
+        grep) result=$(grep -E '^ok$' <<< ok) && [[ $result == ok ]] ;;
+        df) result=$(LC_ALL=C df -B1 --output=avail .) && [[ ${result##*$'\n'} =~ ^[[:space:]]*[0-9]+$ ]] ;;
+        python3) result=$(python3 -IS -c 'import os,sys,json,subprocess,unicodedata; print(int(sys.version_info >= (3,8)))') && [[ $result == 1 ]] ;;
+        sha256sum) result=$(sha256sum </dev/null) && [[ $result == e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855* ]] ;;
+        *) return 0 ;;
+    esac
+} 2>/dev/null
 
-	for dep in ffmpeg ffprobe bc awk sed grep df python3; do
-		if ! have_cmd "$dep"; then
-			print_missing_required_dep "$dep"
-			missing_any=1
-		fi
-	done
-
-	if (( missing_any != 0 )); then
-		echo
-		echo -e "${YELLOW}================ DEPENDENCY HELP WALL ================${NC}"
-		show_global_dependency_help_wall
-		echo -e "${YELLOW}======================================================${NC}"
-		echo
-		echo -e "${YELLOW} = = > Install The Missing Tools, Then Run thefactory.sh Again.${NC}"
-		exit 1
-	fi
+factory_unavailable() {
+    local tool
+    local -a missing=()
+    local IFS=' '
+    hash -r
+    for tool in "$@"; do
+        factory_capable "$tool" || missing+=("$tool")
+    done
+    printf '%s' "${missing[*]}"
 }
+
+factory_require_tools() {
+    local feature=$1 missing
+    shift
+    missing=$(factory_unavailable "$@")
+    [[ -z $missing ]] && return 0
+    echo -e "${YE} = = > $feature unavailable. Missing or unusable tools — ${RE}$missing${NC}"
+    echo -e "${CYAN}     For installation help choose 1 > 4 > 4 from Main. Retry after installation.${NC}"
+    pause
+    return 1
+}
+
+factory_disk_display() {
+    local data available capacity color=$YE free_text total_text
+    local gib=1073741824 tib=1099511627776
+    if data=$(LC_ALL=C df -B1 --output=avail,size . 2>/dev/null) &&
+       [[ ${data##*$'\n'} =~ ^[[:space:]]*([0-9]+)[[:space:]]+([0-9]+)[[:space:]]*$ ]]; then
+        available=${BASH_REMATCH[1]}; capacity=${BASH_REMATCH[2]}
+        if (( available < 20*gib )); then color=$RE
+        elif (( available >= 50*gib )); then color=$GR; fi
+        if (( available >= tib )); then
+            printf -v free_text '%d.%01d TiB' "$((available/tib))" "$((available%tib*10/tib))"
+        else
+            printf -v free_text '%d.%01d GiB' "$((available/gib))" "$((available%gib*10/gib))"
+        fi
+        if (( capacity >= tib )); then
+            printf -v total_text '%d.%01d TiB' "$((capacity/tib))" "$((capacity%tib*10/tib))"
+        else
+            printf -v total_text '%d GiB' "$((capacity/gib))"
+        fi
+        printf '%b = = > Disk Free: %b%s%b / %b%s Total%b\n' "$CYAN" "$color" "$free_text" "$CYAN" "$YELLOW" "$total_text" "$NC"
+    else
+        echo -e "${CYAN} = = > Disk Free: ${YE}Unknown (df unavailable)${NC}"
+    fi
+}
+
 
 # ============================================================
 # #MARKER: OPTIONAL FINGERPRINT PYTHON DEPENDENCIES
@@ -13853,6 +14979,7 @@ print_fingerprint_capabilities() {
 	print_fingerprint_capability report "Fingerprint Report"
 	print_fingerprint_capability structural "Scene Scout       "
 	print_fingerprint_capability temporal "Temporal Scout    "
+    if [[ ${1:-} == startup ]]; then echo -e "${CYAN} = = > Class B Interstitial Capacitor    ${NC}${GREEN}[ NOT DETECTED ]${NC}"; fi
 	print_fingerprint_capability "${INTRO_HASH_MODE:-phash}" "Intro xHash (${INTRO_HASH_MODE:-phash})"
 	print_fingerprint_capability "${OUTRO_HASH_MODE:-dhash}" "Outro xHash (${OUTRO_HASH_MODE:-dhash})"
 	if (( HAS_FINGERPRINT_DEPS == 0 )); then
@@ -14166,7 +15293,7 @@ smc_offer_startup_registration() {
     while true; do
         prompt_menu_choice ' = = > Select [1-2 | 0.=skip]: ' choice
         case "$choice" in
-            2|0.|0|q) return 0 ;;
+            2|0.|q) return 0 ;;
             1) ;;
             *) echo -e "${YE} = = > Invalid Selection.${NC}"; continue ;;
         esac
@@ -14260,7 +15387,7 @@ smc_print_engine_report() {
     # - Warn clearly so the user knows why a feature may be unavailable.
     # ============================================================
 detect_optional_tools() {
-	if have_cmd python3; then HAS_PYTHON3=1; fi
+	if factory_capable python3; then HAS_PYTHON3=1; fi
 
 	if have_cmd pipx; then
 		HAS_PIPX=1
@@ -14308,7 +15435,7 @@ path_state() {
 
 	if [[ -L "$path" ]]; then
 		local target
-		target="$(readlink "$path" 2>/dev/null || printf '?')"
+		target="$(readlink -- "$path" 2>/dev/null || printf '?')"
 		printf 'LINK -> %s\n' "$(trim_working_path_display "$target" 3)"
 	elif [[ -d "$path" ]]; then
 		printf 'DIRECTORY\n'
@@ -14393,8 +15520,8 @@ show_startup_diagnostics() {
 	echo -e "${CYAN} = = > Shared Config  :${NC} ${YELLOW}$(trim_working_path_display "$FACTORY_CONFIG_FILE" 3)${NC}"
 	echo -e "${CYAN} = = > Config State   :${NC} ${GREEN}${config_state}${NC}"
 	echo -e "${CYAN} = = > SmartCut       :${NC} ${YELLOW}$(trim_working_path_display "$smc_display" 3)${NC}"
-	print_fingerprint_capabilities
-	smc_print_engine_report
+	print_fingerprint_capabilities startup
+
 	echo -e "${CYAN} = = > Template Repo  :${NC} ${YELLOW}$(trim_working_path_display "$template_repo" 3)${NC}"
 	echo -e "${CYAN} = = > Repo State     :${NC} ${GREEN}${template_state}${NC}"
 	echo -e "${CYAN} = = > Working Path   :${NC} ${YELLOW}$(trim_working_path_display "$working_template" 3)${NC}"
@@ -14431,7 +15558,8 @@ run_startup_dependency_checks() {
 
 	# Read-only startup: no mkdir, link changes, import, or authority prompt.
 	resolve_intro_template_authority discover
-	check_required_dependencies_or_die
+    local unavailable
+    unavailable=$(factory_unavailable "${FACTORY_CAPABILITIES[@]}")
 	discover_fingerprint_dependencies
 	detect_optional_tools
 	# #MARKER: SMC STARTUP REGISTRATION HOOK
@@ -14440,6 +15568,10 @@ run_startup_dependency_checks() {
 		smc_offer_startup_registration
 	fi
 	show_startup_diagnostics
+    if [[ -n $unavailable ]]; then
+        echo -e "${YE} = = > Limited operation. Missing or unusable — ${RE}$unavailable${NC}"
+        echo -e "${CYAN}     Available tools remain usable. Dependency help under Main 1 > 4 > 4.${NC}"
+    fi
 	pause
 }
 
@@ -14471,7 +15603,7 @@ echo -e "${CYAN}   = = >   Errant Metadata, Misbehaving Filenames, Questionable 
 echo -e "${CYAN}   = = >   Restore Proper Titles, Reestablish Chronological Order, Correct Historical Injustices In Episode Enumeration,${NC}"
 echo -e "${CYAN}   = = >   And Generally Impose A Much-Needed Sense Of Discipline Upon An Otherwise Lawless Multimedia Collection.${NC}"
 echo -e "${CYAN}   = = >   All Accomplished Through The Judicious Application Of Excessive Automation, Gratuitous Computational Sophistication,${NC}"
-echo -e "${CYAN}   = = >   And An Entirely Disproportionate Amount Of Scripting And Back Of The Napkin Engineering.${NC}"
+echo -e "${CYAN}   = = >   And An Entirely Disproportionate Amount Of Scripting And Back-Of-The-Napkin Engineering.${NC}"
 echo -e "${CYAN}   = = >   It May Also Be The Cause Of Erectile Dysfunction, Scabies, And Likely Scurvy.${NC}"
 echo
 echo -e "${CYAN}   = = >   It Will, However, Most Assuredly Devour Vast Quantities Of Your Available Drive Space.${NC}"
@@ -14487,6 +15619,7 @@ echo -e "${CYAN}   = = >   And Abusive Use Of THE_FACTORY And Its Carefully Cura
 echo -e "${CYAN}   = = >   Therefore, From Factory Version 242 Onward, Factory Will Always Look For Signs Of A Class B Interstitial Capacitor.${NC}"
 echo -e "${CYAN}   = = >   If One Is Detected, Factory Will NOT Perform More Than Two-Dimensional Batch Processing During Any${NC}"
 echo -e "${CYAN}   = = >   Verified Single-Frame Temporal Event, Regardless Of Which Sun You Orbit.${NC}"
+echo -e "${CYAN}   = = >   Remember, Only Yoou Can Stop Transdimensional Batch Processing.${NC}"
 echo
 echo -e "${CYAN}   = = >   Because Merely Watching Television Was Apparently Not Complicated Enough.${NC}"
 echo
@@ -14550,10 +15683,10 @@ inspect_dependencies() {
 	echo -e "${CYAN}============================================================${NC}"
 	echo
 
-	echo -e "${YELLOW}--- REQUIRED CORE TOOLS ---${NC}"
+	echo -e "${YELLOW}--- FEATURE TOOLS — CHECKED ON DEMAND ---${NC}"
 
-	for dep in ffmpeg ffprobe bc awk sed grep df python3; do
-		if have_cmd "$dep"; then
+    for dep in "${FACTORY_CAPABILITIES[@]}"; do
+        if factory_capable "$dep"; then
 			echo -e "${GREEN}[ OK ]${NC} ${GREEN}$dep${NC}"
 		else
 			echo -e "${REB}[MISS]${NC} ${GREEN}$dep${NC}"
@@ -14603,7 +15736,7 @@ inspect_dependencies() {
 
 	echo
 	echo -e "${CYAN} = = > GPU / Decode Stack:${NC}"
-	if have_cmd vainfo; then
+	if have_cmd vainfo && factory_capable sed; then
 		vainfo 2>/dev/null | sed -n '1,20p' || true
 	else
 		echo -e "${YELLOW} = = > vainfo Not Found.${NC}"
@@ -14630,9 +15763,12 @@ inspect_dependencies() {
 
 	shopt -s nullglob nocaseglob
 	probe_candidates=(*.{mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,webm,wmv})
+    factory_filter_media probe_candidates
 	shopt -u nullglob nocaseglob
 
-	if ((${#probe_candidates[@]} == 0)); then
+	if ! factory_capable ffmpeg; then
+        echo -e "${YE} = = > Sample decode unavailable without working FFmpeg.${NC}"
+    elif ((${#probe_candidates[@]} == 0)); then
 		echo -e "${YE} = = > No local media file found for sample decode test.${NC}"
 	else
 		sample_file="${probe_candidates[0]}"
@@ -14693,6 +15829,10 @@ run_main_menu() {
   local cwd cwd_display drive_display
 
   while true; do
+	if [[ ${FACTORY_OPEN_INTRO_WORKFLOW:-0} == 1 ]]; then
+		FACTORY_OPEN_INTRO_WORKFLOW=0
+		MAIN_CHOICE=5
+	else
     clear
 
     echo -e "${RED}============================================================================${NC}"
@@ -14700,13 +15840,13 @@ run_main_menu() {
     echo
     echo -e "${CYAN}                         Version: ${YELLOW}${FACTORY_VERSION}${NC}"
     echo
-    echo -e "${YEB}-----Cascading-IntroFind-v2.1- ${NC}${BWHITE}https://github.com/secarider/The_Factory${NC}"
+    echo -e "${YEB}-----Cascading-IntroFind-v3.0- ${NC}${BWHITE}https://github.com/secarider/The_Factory${NC}"
     echo
     echo -e "${YEB}-----Smart Media Cutter (AppImage)- ${NC}${RE}https://${BW}smartmediacutter${CY}.com/${NC}${GR}< = =${NC}"
     echo -e "${RED}============================================================================${NC}"
     cwd="$(pwd)"
     drive_display="$(get_drive_display "$cwd")"
-    cwd_display="$(trim_working_path_display "$cwd" 3)"
+    cwd_display="$(trim_working_path_display "$cwd" 3 directory)"
     echo -e "${GREEN} = = > Working Drive/Folder:${NC} [${YELLOW}$drive_display${NC}] ${YELLOW}$cwd_display${NC}"
 	resolve_smc_bin --quiet >/dev/null 2>&1 || true
 	echo -e "${CYAN} = = > SmartCut:${NC} ${YELLOW}$(trim_working_path_display "${SMC_BIN:-not found}" 3)${NC}"
@@ -14716,39 +15856,27 @@ run_main_menu() {
     # Disk space (important due to normalization expansion)
 	local free_gb free_color free total
 
-	free_gb=$(df -BG . | awk 'NR==2 {gsub("G","",$4); print $4}')
-
-	if (( free_gb < 20 )); then
-		free_color=$RED
-	elif (( free_gb < 50 )); then
-		free_color=$YELLOW
-	else
-		free_color=$GREEN
-	fi
-
-	read -r free total <<< "$(df -h . | awk 'NR==2 {print $4, $2}')"
-
-    echo -e "${free_color} = = > $free${NC} ${YELLOW}<-- Total${NC}"
-    echo -e "${free_color} = = >  ^ Free Space${NC}"
+    factory_disk_display
 
     # ------------------ WORKFLOW ------------------
 
     echo
-    echo -e "${YELLOW}"
-    echo "     1) Inspect / Explain Folder State"
-    echo "     2) Prepare / Backup Sources"
-    echo "     3) Filename Repair / Subtitlez Tools"
-    echo "     4) Create Intro / Outro Templates by SmartCut"
-    echo "     5) Detect Intro / Outro by IntroFind-v2.1"
-    echo "     6) Run SMARTGAP by Smart Media Cutter"
-    echo "     7) Run BARFIX Set Player Defaults,Title Bar Display"
-    echo "     8) Cleanup / Finalize Folder"
-    echo "     9) Utility / Advanced Tools"
     echo
-    echo "     10-key exit > 0. (or q) Enter to quit"
+    echo -e "${CYAN}     1)${NC} ${YELLOW}Inspect / Explain Folder State${NC}"
+    echo -e "${CYAN}     2)${NC} ${YELLOW}Prepare / Backup Sources${NC}"
+    echo -e "${CYAN}     3)${NC} ${YELLOW}Filename Repair / Subtitlez Tools${NC}"
+    echo -e "${CYAN}     4)${NC} ${YELLOW}Create Intro / Outro Templates by SmartCut${NC}"
+    echo -e "${CYAN}     5)${NC} ${YELLOW}Detect Intro / Outro by IntroFind-v3.0${NC}"
+    echo -e "${CYAN}     6)${NC} ${YELLOW}Run SMARTGAP by Smart Media Cutter${NC}"
+    echo -e "${CYAN}     7)${NC} ${YELLOW}Run BARFIX Set Player Defaults,Title Bar Display${NC}"
+    echo -e "${CYAN}     8)${NC} ${YELLOW}Cleanup / Finalize Folder${NC}"
+    echo -e "${CYAN}     9)${NC} ${YELLOW}Utility / Advanced Tools${NC}"
+    echo
+    echo -e "${YELLOW}     10-key exit > 0. (or q) Enter to quit${NC}"
     echo
 
 	prompt_menu_choice "     Choice: " MAIN_CHOICE
+	fi
 
     # ========================================================
     # TEN-KEY EXIT HOOK
@@ -14764,6 +15892,14 @@ run_main_menu() {
     	exit 0
     fi
 
+    case "$MAIN_CHOICE" in
+        2) factory_require_tools "Prepare" python3 awk sed grep || continue ;;
+        4) factory_require_tools "Template creation" python3 awk sed grep ffmpeg ffprobe || continue ;;
+        5) factory_require_tools "Detection" python3 awk sed grep ffmpeg ffprobe || continue ;;
+        6) factory_require_tools "SmartCut" python3 awk sed grep ffmpeg ffprobe || continue ;;
+        7) factory_require_tools "BARFIX" python3 awk sed grep ffmpeg ffprobe || continue ;;
+        8) factory_require_tools "Finalize" python3 awk sed grep || continue ;;
+    esac
     case "$MAIN_CHOICE" in
 
       1)
@@ -14880,7 +16016,7 @@ run_main_menu() {
 
       ffprobe -v error -select_streams "${stype}" \
         -show_entries stream=index \
-        -of csv=p=0 "$file" 2>/dev/null | wc -l
+        -of csv=p=0 -- "$file" 2>/dev/null | wc -l
     }
 
 find_audio_lang_ordinal() {
@@ -15076,7 +16212,8 @@ barfix_title_after_episode_block() {
 barfix_display_title() {
     local file="$1" mode="${SMC_BARFIX_TITLE_MODE:-after_sxxexx}"
     local base seg="${SMC_BARFIX_TITLE_SEGMENT:-0}"
-    base="$(basename "$file")"
+    base="$(basename -- "$file")" || return 1
+    [[ -n "$base" ]] || return 1
     case "$mode" in
         skip) return 0 ;;
         after_sxxexx) barfix_title_after_episode_block "$base" | titlecase_words; return ;;
@@ -15129,6 +16266,7 @@ factory_notice_mkv_data_exclusion() {
 
 run_barfix_lite_on_file() {
 	local file="$1"
+    factory_media_input "$file" || return 1
 	local title tmp ext start i
 	local -a BARFIX_PLAYBACK_ARGS=()
 	local -a parts=()
@@ -15140,10 +16278,14 @@ run_barfix_lite_on_file() {
 	ext="${file##*.}"
 	ext="${ext,,}"
 
-	title="$(barfix_display_title "$file")"
+	if ! title="$(barfix_display_title "$file")" ||
+	   [[ ${SMC_BARFIX_TITLE_MODE:-after_sxxexx} != skip && -z ${title//[[:space:]]/} ]]; then
+		printf '%s = = > [BARFIX LITE] Cannot Derive Title For %q%s\n' "$REB" "$file" "$NC" >&2
+		return 1
+	fi
 
 	if [[ -n "$title" && "$(command -v mkvpropedit 2>/dev/null)" ]] && media_is_matroska "$file"; then
-		if mkvpropedit "$file" --edit info --set "title=$title" >/dev/null 2>&1; then
+		if factory_mkvpropedit "$file" --edit info --set "title=$title" >/dev/null 2>&1; then
         echo -e "${GR} = = > BARFIX LITE TITLE-BAR Set TO --->:${NC} ${YELLOW}$title${NC}"
         else return 1; fi
 	fi
@@ -15157,6 +16299,7 @@ run_barfix_lite_on_file() {
 	factory_notice_mkv_data_exclusion "$file"
 	local tmpdir
     tmpdir="$(mktemp -d -- "${file%.*}.barfix_lite.XXXXXXXX")" || return 1
+    [[ $tmpdir == -* ]] && tmpdir="./$tmpdir"
     tmp="$tmpdir/output.mkv"
 
 	if ffmpeg -hide_banner -loglevel error -nostdin -i "$file" \
@@ -15401,7 +16544,7 @@ run_barfix() {
     echo
     case "$BARFIX_MODE" in
       1)
-        echo -e "${YELLOW} = = > BARFIX Mode: Title-Bar Seen Inur Player metadata only${NC}"
+        echo -e "${YELLOW} = = > BARFIX Mode: Player Title Metadata Only${NC}"
         if have_cmd mkvpropedit; then
           echo -e "${GREEN} = = > Fast In-Place MKV Edit Available.${NC}"
         else
@@ -15409,12 +16552,12 @@ run_barfix() {
         fi
         ;;
       2)
-        echo -e "${YELLOW} = = > BARFIX Mode: Playback Defaults Only. Subz Off,Eng Lang On As DefaultZ${NC}"
-        echo -e "${CYAN} = = > Behavior: Safe Remux, Preserve Stream Order, Subtitles Off By Default, Prefer English Audio${NC}"
+        echo -e "${YELLOW} = = > BARFIX Mode: Playback Defaults Only${NC}"
+        echo -e "${CYAN} = = > Safe Remux | Preserve Stream Order | Use Selected Playback Defaults${NC}"
         ;;
       3)
-        echo -e "${YELLOW} = = > BARFIX Mode: Title-Bar Seen Inur Player,Subz Off,Eng Lang On As DefaultZ${NC}"
-        echo -e "${CYAN} = = > Behavior: Safe Remux, Preserve Stream Order, Subtitles Off By Default, Prefer English Audio${NC}"
+        echo -e "${YELLOW} = = > BARFIX Mode: Player Title And Playback Defaults${NC}"
+        echo -e "${CYAN} = = > Safe Remux | Preserve Stream Order | Use Selected Playback Defaults${NC}"
         ;;
     esac
 
@@ -15434,22 +16577,33 @@ run_barfix() {
 		echo
 	fi
 
-	planned_outputs=()
-    local -a display_rows=() display_titles=()
+    echo -e "${CYAN} = = > Preparing BARFIX Preview...${NC}"
+    planned_outputs=()
+    local -a display_rows=() display_titles=() skip_reasons=()
+    local reason t
     for f in "${targets[@]}"; do
-        if [[ "$BARFIX_MODE" == 1 && "${f,,}" == *.mkv ]] && have_cmd mkvpropedit && media_is_matroska "$f"; then
-            planned="$f"
-        else
-            base_out="$(build_stage_output_name "BARFIX" "$f")"
-            base_out="${base_out%.*}.mkv"
-            planned="$(next_available_output_path "$base_out" "${planned_outputs[@]}")"
-        fi
-        planned_outputs+=("$planned")
-		if [[ "$BARFIX_MODE" == "1" || "$BARFIX_MODE" == "3" ]]; then
-			local t
-			t="$(barfix_display_title "$f")"
+        reason=""
+        planned=""
+        if [[ "$BARFIX_MODE" == 1 || "$BARFIX_MODE" == 3 ]]; then
+            if ! t="$(barfix_display_title "$f")" || [[ -z ${t//[[:space:]]/} ]]; then
+                reason="Cannot derive title. Check title mode and segment."
+                t="[NO TITLE]"
+            fi
             display_titles+=("$t")
         fi
+        if [[ -z $reason ]]; then
+            if [[ -s "$f" && "$BARFIX_MODE" == 1 && "${f,,}" == *.mkv ]] && have_cmd mkvpropedit && media_is_matroska "$f"; then
+                planned="$f"
+            elif ! base_out="$(build_stage_output_name "BARFIX" "$f")" ||
+                 ! planned="$(next_available_output_path "${base_out%.*}.mkv" "${planned_outputs[@]}")" ||
+                 [[ -z $planned ]]; then
+                reason="Cannot derive output name."
+                planned=""
+            fi
+        fi
+        # Keep one slot per target so DETOX can still repair a skipped name.
+        planned_outputs+=("$planned")
+        skip_reasons+=("$reason")
     done
     if (( ${#display_titles[@]} )); then
         factory_transform_rows display_rows targets display_titles plain
@@ -15460,7 +16614,11 @@ run_barfix() {
         else
             factory_filename_line "  " "${targets[idx]}" "$GREEN"
         fi
-        printf "  %b = = > Output:%b %b%s%b\n" "$CYAN" "$NC" "$GREEN" "${planned_outputs[idx]}" "$NC"
+        if [[ -n ${skip_reasons[idx]} ]]; then
+            printf '  %s = = > [SKIP] %s%s\n' "$REB" "${skip_reasons[idx]}" "$NC"
+        else
+            printf "  %b = = > Output:%b %b%s%b\n" "$CYAN" "$NC" "$GREEN" "${planned_outputs[idx]}" "$NC"
+        fi
 	done
 
 	echo
@@ -15488,9 +16646,16 @@ run_barfix() {
     echo
     local total=${#targets[@]}
     local current=1
+    local empty_skipped=0
 
     for f in "${targets[@]}"; do
-      local t ext name out
+      local ext name out
+      if ! factory_media_input "$f"; then ((empty_skipped+=1)); ((current+=1)); continue; fi
+      if [[ -n ${skip_reasons[current-1]} ]]; then
+          printf '%s = = > [SKIP] %q  %s%s\n' "$REB" "$f" "${skip_reasons[current-1]}" "$NC"
+          ((current+=1))
+          continue
+      fi
       local -a BARFIX_PLAYBACK_ARGS
       local BARFIX_AUDIO_COUNT BARFIX_SUB_COUNT BARFIX_AUDIO_DEFAULT BARFIX_AUDIO_REASON
 
@@ -15499,7 +16664,7 @@ run_barfix() {
       factory_filename_line "${YELLOW}[$current / $total]${NC} ${CYAN}Fixing:${NC} " "$f"
 
       if [[ "$BARFIX_MODE" == "1" || "$BARFIX_MODE" == "3" ]]; then
-        t="$(barfix_display_title "$f")"
+        t="${display_titles[current-1]}"
         echo -e "${CYAN} = = > Title:${NC}${GREEN} $t${NC}"
       fi
 #-----------------------------------------------------------------------------------------------
@@ -15509,7 +16674,7 @@ run_barfix() {
       # Keep this path as close as possible to the current known-good BARFIX.
       if [[ "$BARFIX_MODE" == "1" ]]; then
         if [[ "${planned_outputs[current-1]}" == "$f" ]] && have_cmd mkvpropedit && media_is_matroska "$f"; then
-          if mkvpropedit "$f" --edit info --set "title=$t" >/dev/null 2>&1; then
+          if factory_mkvpropedit "$f" --edit info --set "title=$t" >/dev/null 2>&1; then
             echo -e "  ${GREEN} = = > Updated In-Place:${NC} ${YELLOW}$f${NC}"
           else
             echo -e "  ${REB} = = > FAILED In-Place:${NC} ${YELLOW}$f${NC}"
@@ -15517,7 +16682,7 @@ run_barfix() {
         else
           name="${f%.*}"
           out="${planned_outputs[current-1]}"
-          if [[ -e "$out" || -L "$out" ]]; then
+          if factory_occupied "$out"; then
               echo -e "${REB} = = > Destination Now Occupied; Skipping:${NC} ${YELLOW}$out${NC}"
               ((current+=1)) || :; continue
           fi
@@ -15527,7 +16692,7 @@ run_barfix() {
           factory_notice_mkv_data_exclusion "$f"
           if ffmpeg -hide_banner -loglevel error -nostdin -i "$f" \
             -map 0 -map '-0:d?' -c copy -metadata title="$t" \
-            "$tmpout" -n && media_verify_output "$f" "$tmpout" && ln -T -- "$tmpout" "$out"; then
+            "$tmpout" -n && media_verify_output "$f" "$tmpout" && factory_publish "$tmpout" "$out"; then
             echo -e "  ${GREEN} = = > Created:${NC} ${YELLOW}$out${NC}"
             stage_archive_file "$f" "BARFIX"
             f="$out"
@@ -15558,7 +16723,7 @@ run_barfix() {
 
       name="${f%.*}"
       out="${planned_outputs[current-1]}"
-          if [[ -e "$out" || -L "$out" ]]; then
+          if factory_occupied "$out"; then
               echo -e "${REB} = = > Destination Now Occupied; Skipping:${NC} ${YELLOW}$out${NC}"
               ((current+=1)) || :; continue
           fi
@@ -15570,7 +16735,7 @@ run_barfix() {
         if ffmpeg -hide_banner -loglevel error -nostdin -i "$f" \
           -map 0 -map '-0:d?' -c copy \
           "${BARFIX_PLAYBACK_ARGS[@]}" \
-          "$tmpout" -n && media_verify_output "$f" "$tmpout" && ln -T -- "$tmpout" "$out"; then
+          "$tmpout" -n && media_verify_output "$f" "$tmpout" && factory_publish "$tmpout" "$out"; then
           echo -e "  ${GR} = = > Created:${NC} ${YELLOW}$out${NC}"
           stage_archive_file "$f" "BARFIX"
           f="$out"
@@ -15583,7 +16748,7 @@ run_barfix() {
           -map 0 -map '-0:d?' -c copy \
           "${BARFIX_PLAYBACK_ARGS[@]}" \
           -metadata title="$t" \
-          "$tmpout" -n && media_verify_output "$f" "$tmpout" && ln -T -- "$tmpout" "$out"; then
+          "$tmpout" -n && media_verify_output "$f" "$tmpout" && factory_publish "$tmpout" "$out"; then
           echo -e "  ${GR} = = > Created:${NC} ${YELLOW}$out${NC}"
           stage_archive_file "$f" "BARFIX"
           f="$out"
@@ -15596,6 +16761,7 @@ run_barfix() {
       rm -f -- "$tmpout"; rmdir -- "$tmpdir"
       ((current+=1)) || :
     done
+    echo -e "${YE} = = > Empty files skipped: $empty_skipped${NC}"
 
     echo
     echo -e "${GREEN} = = > BARFIX DONE${NC}"
@@ -15604,33 +16770,18 @@ run_barfix() {
 }
 #  -------------------barfix end ------------------------------------------
 
-# ================================================================
+episode_plan_clear() {
+    local verdict
+    for verdict in "$@"; do
+        if [[ "$verdict" != READY ]]; then
+            echo -e "${RE} = = > CSV plan blocked. Resolve marked conflicts and try again. No files changed.${NC}"
+            return 1
+        fi
+    done
+    (( $# > 0 ))
+}
+
 # #MARKER: CSV PREFIX SEGMENT SELECTOR
-# ================================================================
-# PURPOSE:
-# - Allow user to interactively choose which underscore
-#   segments should become the authority show prefix.
-#
-# EXAMPLE:
-#   INPUT:
-#       SG_Atlantis
-#
-#   SEGMENTS:
-#       1) SG
-#       2) Atlantis
-#
-#   USER INPUT:
-#       1,2   -> SG_Atlantis
-#       1     -> SG
-#       2     -> Atlantis
-#       2,1   -> Atlantis_SG
-#
-# RETURNS:
-#   Selected underscore-joined prefix on STDOUT.
-# ================================================================
-declare -A CSV_PREFIX_CHOICE_CACHE=()
-
-
 csv_choose_prefix_segments() {
 	local prefix="$1"
 	local __out_var="$2"
@@ -15669,13 +16820,14 @@ csv_choose_prefix_segments() {
 		echo -e "${YELLOW}     blank = keep ${prefix}${NC}"
 		echo -e "${YELLOW}     1     = ${segs[0]}${NC}"
 		(( ${#segs[@]} >= 2 )) && echo -e "${YELLOW}     2     = ${segs[1]}${NC}"
-		echo -e "${YELLOW}     1,2   = ${prefix}${NC}"
+		echo -e "${YELLOW}     1,2   = ${segs[0]}_${segs[1]}${NC}"
 		echo
 		echo -ne "${YELLOW} = = > Choose Prefix Segment Layout Once For This Prefix: ${NC}${GREEN}"
-	} >/dev/tty
+	}
 
-	read -r selection </dev/tty
-	echo -e "${NC}" >/dev/tty
+	read -r selection || return 1
+    is_exit_token "$selection" && return 1
+	echo -e "${NC}"
 
 	selection="${selection//[[:space:]]/}"
 
@@ -15686,8 +16838,9 @@ csv_choose_prefix_segments() {
 		result=""
 
 		for idx in "${chosen[@]}"; do
-			[[ "$idx" =~ ^[0-9]+$ ]] || continue
-			if (( idx >= 1 && idx <= ${#segs[@]} )); then
+			[[ "$idx" =~ ^[0-9]{1,4}$ ]] || continue
+			idx=$((10#$idx))
+            if (( idx >= 1 && idx <= ${#segs[@]} )); then
 				[[ -n "$result" ]] && result+="_"
 				result+="${segs[$((idx-1))]}"
 			fi
@@ -15696,713 +16849,187 @@ csv_choose_prefix_segments() {
 		[[ -z "$result" ]] && result="$prefix"
 	fi
 
-	CSV_PREFIX_CHOICE_CACHE[$prefix]="$result"
 	printf -v "$__out_var" '%s' "$result"
 
 	{
 		echo
 		echo -e "${GR} = = > Selected Prefix For Matching Rows:${NC} ${GREEN}$result${NC}"
 		echo
-	} >/dev/tty
+	}
 
 	return 0
 }
 
-# ================================================================
-# #MARKER: CSV AUTHORITY PREP / NORMALIZER
-# ================================================================
-# PURPOSE:
-# - Prepare episodes.csv for Factory authority use.
-# - Convert legacy two-column CSV into headered authority CSV.
-# - Detox filename-facing fields before they are trusted.
-# - Preview before writing.
-# - Backup before writing.
-#
-# CANONICAL SCHEMA:
-#   series,show,episode_code,episode_title,air_date,overall_episode,notes
-#
-# FACTORY NAMING RULE:
-# - episode_code and episode_title are authority fields.
-# - episode_title should be filename-safe, not pretty prose.
-# - extra imported metadata is preserved only when safely understood.
-#
-# LEGACY SUPPORTED:
-#   S01E01,Episode Title
-#   SG_Atlantis_S01E01,Episode Title
-#
-# SAFETY:
-# - No blind writes.
-# - Original episodes.csv gets timestamp backup.
-# ================================================================
-csv_auth_prep() {
-	local csv="episodes.csv"
-	local tmp_new tmp_preview backup
-	local line first_line
-	local col1 col2 rest
-	local series show episode_code episode_title air_date overall_episode notes
-	local changed_count=0 skipped_count=0 row_count=0
-	local default_show input
+# Session cache holds only the selected path, digest and approved layout.
+# Every operation reloads records and checks the digest before using it.
+EP_PATH=""
+EP_LAYOUT=""
+declare -A EP_TITLES=() EP_SHOWS=()
+declare -a EP_ORDER=()
 
-	clear
-	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN}              CSV AUTHORITY PREP / NORMALIZER               ${NC}"
-	echo -e "${CYAN}============================================================${NC}"
-	echo
-	echo -e "${CYAN} = = > This prepares episodes.csv for Factory authority use.${NC}"
-	echo -e "${CYAN} = = > It writes a headered, filename-safe authority CSV.${NC}"
-	echo -e "${YE} = = > Preview First. Backup Before Write.${NC}"
-	echo
-
-	[[ -f "$csv" ]] || {
-		echo -e "${REB} = = > Missing:${NC} ${YELLOW}$csv${NC}"
-		pause
-		return 1
-	}
-
-	default_show=""
-
-	tmp_new="$(mktemp)"
-	tmp_preview="$(mktemp)"
-
-	printf '%s\n' "series,show,episode_code,episode_title,air_date,overall_episode,notes" > "$tmp_new"
-
-	first_line="$(head -n 1 "$csv" 2>/dev/null || true)"
-	first_line="${first_line//$'\r'/}"
-
-	while IFS= read -r line || [[ -n "$line" ]]; do
-		line="${line//$'\r'/}"
-		[[ -z "$line" ]] && continue
-
-		# Skip known header rows.
-		if printf '%s\n' "$line" | grep -qiE '^(series,show,episode_code|episode_code,episode_title|filename,title)'; then
-			continue
-		fi
-
-		((row_count+=1)) || :
-
-		col1="${line%%,*}"
-
-		if [[ "$line" == *,* ]]; then
-			rest="${line#*,}"
-			col2="${rest%%,*}"
-		else
-			col2=""
-			rest=""
-		fi
-
-		col1="${col1%\"}"
-		col1="${col1#\"}"
-		col2="${col2%\"}"
-		col2="${col2#\"}"
-
-		episode_code="$(printf '%s\n' "$col1" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
-
-		if [[ -z "$episode_code" ]]; then
-			echo -e "${YE} = = > Skipping Row With No SxxExx:${NC} ${YELLOW}$line${NC}"
-			printf 'SKIP|NO_CODE|%s|\n' "$line" >> "$tmp_preview"
-			((skipped_count+=1)) || :
-			continue
-		fi
-
-		show="$default_show"
-
-		if [[ -z "$show" ]]; then
-			show="$(printf '%s\n' "$col1" | sed -E "s/${episode_code}.*//I")"
-			show="${show%_}"
-			show="${show%-}"
-			show="${show%.}"
-
-		if [[ -n "${CSV_PREFIX_CHOICE_CACHE[$show]:-}" ]]; then
-			show="${CSV_PREFIX_CHOICE_CACHE[$show]}"
-		else
-			csv_choose_prefix_segments "$show" show "$line" "$episode_code" "$col2"
-		fi
-		fi
-
-		series=""
-		episode_title="$col2"
-
-		# ------------------------------------------------------------
-		# DETOX FILENAME-FACING AUTHORITY FIELDS
-		# ------------------------------------------------------------
-		# Remove apostrophes instead of creating ugly _s splits.
-		# Convert spacing/punctuation to underscores.
-		# Collapse repeated underscores.
-		# Trim leading/trailing underscores.
-		# ------------------------------------------------------------
-		show="${show//\'/}"
-		show="${show//’/}"
-		show="$(printf '%s\n' "$show" | sed -E 's/[[:space:]]+/_/g; s/[^A-Za-z0-9._-]+/_/g; s/_+/_/g; s/^_+//; s/_+$//')"
-
-		series="${series//\'/}"
-		series="${series//’/}"
-		series="$(printf '%s\n' "$series" | sed -E 's/[[:space:]]+/_/g; s/[^A-Za-z0-9._-]+/_/g; s/_+/_/g; s/^_+//; s/_+$//')"
-
-		episode_title="${episode_title//\'/}"
-		episode_title="${episode_title//’/}"
-		episode_title="$(printf '%s\n' "$episode_title" | sed -E 's/[[:space:]]+/_/g; s/[^A-Za-z0-9._-]+/_/g; s/_+/_/g; s/^_+//; s/_+$//')"
-
-		air_date=""
-		overall_episode=""
-		notes=""
-
-		printf '"%s","%s","%s","%s","%s","%s","%s"\n' \
-			"$series" "$show" "$episode_code" "$episode_title" "$air_date" "$overall_episode" "$notes" >> "$tmp_new"
-
-		printf 'CHANGE|NORMALIZED|%s|%s,%s,%s,%s\n' \
-			"$line" "$series" "$show" "$episode_code" "$episode_title" >> "$tmp_preview"
-
-		((changed_count+=1)) || :
-
-	done < "$csv"
-
-	echo
-	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN}                 CSV AUTHORITY PREP PREVIEW                 ${NC}"
-	echo -e "${CYAN}============================================================${NC}"
-	echo
-
-	while IFS='|' read -r status reason old new; do
-		case "$status" in
-			CHANGE)
-				echo -e "${GR} = = > NORMALIZED:${NC}"
-				echo -e "${CYAN}     OLD:${NC} ${YELLOW}$old${NC}"
-				echo -e "${CYAN}     NEW:${NC} ${GREEN}$new${NC}"
-				;;
-			SKIP)
-				echo -e "${YE} = = > SKIPPED:${NC} ${YELLOW}$old${NC} ${CYAN}($reason)${NC}"
-				;;
-		esac
-	done < "$tmp_preview"
-
-	echo
-	echo -e "${CYAN} = = > Rows Seen:${NC} ${YELLOW}$row_count${NC}"
-	echo -e "${CYAN} = = > Rows Prepared:${NC} ${GREEN}$changed_count${NC}"
-	echo -e "${CYAN} = = > Rows Skipped:${NC} ${YELLOW}$skipped_count${NC}"
-	echo
-
-	if (( changed_count == 0 )); then
-		echo -e "${YE} = = > No Prepared Rows Available. Nothing Written.${NC}"
-		rm -f -- "$tmp_new" "$tmp_preview"
-		pause
-		return 0
-	fi
-
-	if ! ask_yes_no " = = > Write Prepared episodes.csv Authority File? [1=yes | 2=no]: "; then
-		echo -e "${YE} = = > CSV Authority Prep Canceled. Nothing Written.${NC}"
-		rm -f -- "$tmp_new" "$tmp_preview"
-		pause
-		return 0
-	fi
-
-	backup="${csv}.bak_$(date '+%Y%m%d_%H%M%S')"
-	cp -p -- "$csv" "$backup"
-	mv -f -- "$tmp_new" "$csv"
-	rm -f -- "$tmp_preview"
-
-	echo
-	echo -e "${GR} = = > episodes.csv Authority Prep Complete.${NC}"
-	echo -e "${CYAN} = = > Backup:${NC} ${GREEN}$backup${NC}"
-	echo -e "${CYAN} = = > Prepared Rows:${NC} ${YELLOW}$changed_count${NC}"
-	echo
-
-	pause
-	return 0
+episode_load() {
+    local src="$1" cache="" payload layout code title series action=load
+    [[ "$src" == /* ]] || src="$PWD/${src#./}"
+    if [[ "$src" == "$EP_PATH" && "${2:-}" != inspect ]]; then cache="$EP_LAYOUT"; fi
+    if [[ "$src" == *$'\n'* || "$src" == *$'\r'* ]]; then
+        echo -e "${RE} = = > Unsupported control character in CSV path.${NC}" >&2
+        return 1
+    fi
+    episode_display_path "Episode CSV" "$src" >&2
+    case "${2:-}" in
+        authoritative) action=authoritative ;;
+        establish) action=establish; cache="" ;;
+    esac
+    # A cancelled review must leave the previously accepted authority intact.
+    payload="$(episode_engine "$action" "$src" "$cache")" || return 1
+    [[ "$payload" == *$'\n'* ]] || return 1
+    EP_TITLES=(); EP_SHOWS=(); EP_ORDER=()
+    layout="${payload%%$'\n'*}"
+    while IFS=$'\x1f' read -r code title series; do
+        [[ "$code" =~ ^S[0-9]{2}E[0-9]{2,3}$ && -n "$title" ]] || return 1
+        EP_ORDER+=("$code")
+        EP_TITLES[$code]="$title"
+        EP_SHOWS[$code]="$series"
+    done <<< "${payload#*$'\n'}"
+    EP_PATH="$src"; EP_LAYOUT="$layout"
+    echo -e "${GR} = = > Validated episode records: ${BW}${#EP_ORDER[@]}${NC}" >&2
 }
 
-# ================================================================
-# #MARKER: REPAIR INTRO_MAP/OUTRO_MAP FILENAMES FROM EPISODES AUTHORITY
-# ================================================================
-
-repair_intro_map() {
-	repair_timing_map_filenames "intro_map.csv" "INTRO_MAP"
-
-	if [[ -f "outro_map.csv" ]]; then
-		echo
-		if ask_yes_no " = = > outro_map.csv Found. Repair It Too? [1=yes | 2=no]: "; then
-			repair_timing_map_filenames "outro_map.csv" "OUTRO_MAP"
-		fi
-	fi
+episode_current() {
+    local digest
+    [[ -n "$EP_PATH" ]] || return 1
+    digest="$(sha256sum < "$EP_PATH")" || return 1
+    [[ "$EP_LAYOUT" == "[\"${digest%% *}\""* ]] && return 0
+    echo -e "${RE} = = > Authority changed. Analyze again before applying.${NC}" >&2
+    return 1
 }
 
-repair_timing_map_filenames() {
-	local map_csv="${1:-intro_map.csv}"
-	local map_label="${2:-TIMING_MAP}"
-	local auth_csv="episodes.csv"
-	local tmp_plan tmp_new backup
-	local line filename rest ep_code new_file
-	local changed_count=0 skipped_count=0 missing_count=0 ambiguous_count=0
-
-	clear
-	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN}        REPAIR ${map_label} FILENAMES USING EPISODES.CSV       ${NC}"
-	echo -e "${CYAN}============================================================${NC}"
-	echo
-	echo -e "${CYAN} = = > This repairs ONLY column 1 of ${map_csv}.${NC}"
-	echo -e "${CYAN} = = > Timing columns are preserved exactly as-is.${NC}"
-	echo -e "${YE} = = > Preview First. Backup Before Write. No Blind CSV Surgery.${NC}"
-	echo
-
-	[[ -f "$map_csv" ]] || {
-		echo -e "${REB} = = > Missing:${NC} ${YELLOW}$map_csv${NC}"
-		pause
-		return 1
-	}
-
-	[[ -f "$auth_csv" ]] || {
-		echo -e "${REB} = = > Missing:${NC} ${YELLOW}$auth_csv${NC}"
-		echo -e "${YE} = = > episodes.csv is needed as the naming authority.${NC}"
-		pause
-		return 1
-	}
-
-	tmp_plan="$(mktemp)"
-	tmp_new="$(mktemp)"
-
-	# Build repaired intro_map preview/new file.
-	while IFS= read -r line || [[ -n "$line" ]]; do
-		line="${line//$'\r'/}"
-
-		if [[ -z "$line" ]]; then
-			printf '\n' >> "$tmp_new"
-			continue
-		fi
-
-		if [[ "$line" == filename,* ]]; then
-			printf '%s\n' "$line" >> "$tmp_new"
-			continue
-		fi
-
-		filename="${line%%,*}"
-		rest="${line#*,}"
-
-		ep_code="$(printf '%s\n' "$filename" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
-
-		if [[ -z "$ep_code" ]]; then
-			printf '%s\n' "$line" >> "$tmp_new"
-			printf 'SKIP|NO_CODE|%s|\n' "$filename" >> "$tmp_plan"
-			((skipped_count+=1)) || :
-			continue
-		fi
-
-		# Confirm this code exists in episodes.csv authority.
-		if ! awk -F',' -v code="$ep_code" '
-			BEGIN { found=0 }
-			{
-				row=toupper($0)
-				if (row ~ code) found=1
-			}
-			END { exit !found }
-		' "$auth_csv"; then
-			printf '%s\n' "$line" >> "$tmp_new"
-			printf 'SKIP|NO_AUTH|%s|\n' "$filename" >> "$tmp_plan"
-			((skipped_count+=1)) || :
-			continue
-		fi
-
-		# Find current working-dir video with matching SxxExx.
-		mapfile -t matches < <(
-			find . -maxdepth 1 -type f \
-				\( -iname "*.mkv" -o -iname "*.mp4" -o -iname "*.avi" -o -iname "*.mov" -o -iname "*.m4v" -o -iname "*.webm" \) \
-				-printf '%f\n' 2>/dev/null \
-				| grep -iE "$ep_code" \
-				| grep -viE '^(intro_template|PILOT_|OEM_)' \
-				| sort
-		)
-
-		if (( ${#matches[@]} == 0 )); then
-			printf '%s\n' "$line" >> "$tmp_new"
-			printf 'MISS|NO_FILE|%s|\n' "$filename" >> "$tmp_plan"
-			((missing_count+=1)) || :
-			continue
-		fi
-
-		if (( ${#matches[@]} > 1 )); then
-			printf '%s\n' "$line" >> "$tmp_new"
-			printf 'AMBIG|MULTIPLE|%s|%s\n' "$filename" "${matches[*]}" >> "$tmp_plan"
-			((ambiguous_count+=1)) || :
-			continue
-		fi
-
-		new_file="${matches[0]}"
-
-		if [[ "$new_file" == "$filename" ]]; then
-			printf '%s\n' "$line" >> "$tmp_new"
-			printf 'OK|UNCHANGED|%s|%s\n' "$filename" "$new_file" >> "$tmp_plan"
-			continue
-		fi
-
-		printf '%s,%s\n' "$new_file" "$rest" >> "$tmp_new"
-		printf 'CHANGE|REPAIR|%s|%s\n' "$filename" "$new_file" >> "$tmp_plan"
-		((changed_count+=1)) || :
-
-	done < "$map_csv"
-
-	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN}                    ${map_label} REPAIR PREVIEW             ${NC}"
-	echo -e "${CYAN}============================================================${NC}"
-	echo
-
-	while IFS='|' read -r status reason old new; do
-		case "$status" in
-			CHANGE)
-				echo -e "${GR} = = > CHANGE:${NC}"
-				echo -e "${CYAN}     OLD:${NC} ${YELLOW}$old${NC}"
-				echo -e "${CYAN}     NEW:${NC} ${GREEN}$new${NC}"
-				;;
-			AMBIG)
-				echo -e "${YE} = = > AMBIGUOUS:${NC} ${YELLOW}$old${NC}"
-				echo -e "${YE}     Matches:${NC} ${YELLOW}$new${NC}"
-				;;
-			MISS)
-				echo -e "${YE} = = > MISSING CURRENT FILE:${NC} ${YELLOW}$old${NC}"
-				;;
-			SKIP)
-				echo -e "${YE} = = > SKIPPED:${NC} ${YELLOW}$old${NC} ${CYAN}($reason)${NC}"
-				;;
-		esac
-	done < "$tmp_plan"
-
-	echo
-	echo -e "${CYAN} = = > Proposed Repairs:${NC} ${YELLOW}$changed_count${NC}"
-	echo -e "${CYAN} = = > Missing Files:${NC} ${YELLOW}$missing_count${NC}"
-	echo -e "${CYAN} = = > Ambiguous Rows:${NC} ${YELLOW}$ambiguous_count${NC}"
-	echo -e "${CYAN} = = > Skipped Rows:${NC} ${YELLOW}$skipped_count${NC}"
-	echo
-
-	if (( changed_count == 0 )); then
-		echo -e "${YE} = = > No Safe ${map_csv} Repairs Available.${NC}"
-		rm -f -- "$tmp_plan" "$tmp_new"
-		pause
-		return 0
-	fi
-
-	if ! ask_yes_no " = = > Apply These intro_map.csv Filename Repairs? [1=yes | 2=no]: "; then
-		echo -e "${YE} = = > Repair Canceled. Nothing Written.${NC}"
-		rm -f -- "$tmp_plan" "$tmp_new"
-		pause
-		return 0
-	fi
-
-	backup="${map_csv}.bak_$(date '+%Y%m%d_%H%M%S')"
-	cp -p -- "$map_csv" "$backup"
-	mv -f -- "$tmp_new" "$map_csv"
-	rm -f -- "$tmp_plan"
-
-	echo
-	echo -e "${GR} = = > ${map_csv} Repaired.${NC}"
-	echo -e "${CYAN} = = > Backup:${NC} ${GREEN}$backup${NC}"
-	echo -e "${CYAN} = = > Repairs Applied:${NC} ${YELLOW}$changed_count${NC}"
-	echo
-
-	pause
-	return 0
+episode_display_path() {
+    local label="$1" src="$2"
+    printf '%s = = > %s: %s[%s%s%s] %s%s%s\n' "$CYAN" "$label" "$NC" "$YELLOW" "$(get_drive_display "$src")" "$NC" "$YELLOW" "$(trim_working_path_display "$src" 3 file)" "$NC"
 }
 
-# ================================================================
-# #MARKER: RUN EPISODES CSV AUTH UPGRADE
-# ================================================================
-run_episodes_csv_auth_upgrade() {
-
-	local csv_file
-
-	if ! csv_file="$(pick_episode_csv_file)"; then
-		echo -e "${YE} = = > CSV Upgrade Canceled.${NC}"
-		pause
-		return 0
-	fi
-
-	echo
-	factory_filename_line "${CYAN} = = > Selected CSV:${NC} " "$csv_file"
-	echo
-
-	if ! ask_yes_no " = = > Create Non-Destructive AUTH_v2 Copy? (y/n or 1/2): "; then
-		echo -e "${YE} = = > Upgrade Canceled.${NC}"
-		pause
-		return 0
-	fi
-
-	upgrade_episodes_csv_to_auth_v2 "$csv_file"
-
-	pause
-	return 0
+episode_pick() {
+    local input item j
+    local -a files=()
+    local -A seen=()
+    local had_null=0 had_nocase=0
+    if shopt -q nullglob; then had_null=1; fi
+    if shopt -q nocaseglob; then had_nocase=1; fi
+    shopt -s nullglob nocaseglob
+    for item in episodes.csv *episodes*.csv *.csv *.tsv; do
+        case "${item,,}" in intro_map.csv|outro_map.csv|detection_info.csv) continue ;; esac
+        [[ -f "$item" && -z "${seen[$item]:-}" ]] || continue
+        files+=("$item"); seen["$item"]=1
+    done
+    if (( !had_null )); then shopt -u nullglob; fi
+    if (( !had_nocase )); then shopt -u nocaseglob; fi
+    (( ${#files[@]} )) || { echo -e "${YE} = = > No CSV or TSV files available.${NC}"; return 1; }
+    for j in "${!files[@]}"; do
+        local label=""
+        case "${files[j],,}" in *original*|*backup*) label="[BACKUP] " ;; *.auth*.csv) label="[COPY] " ;; esac
+        factory_filename_line "${YELLOW}     $((j+1))) $label${NC}" "${files[j]}"
+    done
+    prompt_menu_choice " = = > Select Episode File [0.=return]: " input || return 1
+    [[ "$input" =~ ^[0-9]{1,6}$ ]] && (( 10#$input >= 1 && 10#$input <= ${#files[@]} )) || return 1
+    episode_load "${files[10#$input-1]}" "${1:-inspect}"
 }
 
-# ================================================================
-# #MARKER: EPISODES CSV HEADER AUTH UPGRADE HELPER
-# ================================================================
-# PURPOSE:
-# - Safely Upgrade Older Headerless episodes.csv Files
-# - Preserve Original CSV Untouched
-# - Generate New Headered Authority CSV
-#
-# INPUT SUPPORT:
-#
-# OLD 2-COLUMN:
-#   S05E01,Well_Follow_The_Sun
-#
-# OLD 5-COLUMN:
-#   S05E01,Series,Raw Title,Detox_Title,Full_Name
-#
-# NEW OUTPUT:
-#   episode,title,series,full_name
-#
-# SAFETY:
-# - Original CSV Is NEVER Modified
-# - Timestamped Backup Copy Is Created
-# - New CSV Written Beside Original
-# ================================================================
-upgrade_episodes_csv_to_auth_v2() {
-
-	local src_csv="$1"
-
-	local backup_csv
-	local out_csv
-	local timestamp
-
-	local line_count=0
-	local converted_count=0
-
-	local ep title series full_name
-	local c1 c2 c3 c4 c5
-
-	[[ -f "$src_csv" ]] || {
-		echo -e "${REB} = = > CSV Not Found:${NC} ${YELLOW}$src_csv${NC}"
-		return 1
-	}
-
-	timestamp="$(date '+%Y%m%d_%H%M%S')"
-
-	backup_csv="${src_csv}.ORIGINAL_${timestamp}"
-	out_csv="${src_csv%.csv}.AUTH_v2.csv"
-
-	cp -- "$src_csv" "$backup_csv"
-
-	echo
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}      EPISODES CSV AUTH V2 UPGRADE START        ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-	factory_filename_line "${CYAN} = = > Source:${NC} " "$src_csv"
-	echo -e "${CYAN} = = > Backup:${NC} ${YELLOW}$backup_csv${NC}"
-	factory_filename_line "${CYAN} = = > Output:${NC} " "$out_csv"
-	echo
-
-	printf 'episode,title,series,full_name\n' > "$out_csv"
-
-	while IFS= read -r line || [[ -n "$line" ]]; do
-
-		((line_count+=1)) || :
-
-		# Skip blank lines
-		[[ -z "${line//[[:space:]]/}" ]] && continue
-
-		# Skip existing header rows
-		if [[ "${line,,}" =~ ^episode, ]]; then
-			continue
-		fi
-
-		IFS=',' read -r c1 c2 c3 c4 c5 _ <<< "$line"
-
-		ep=""
-		title=""
-		series=""
-		full_name=""
-
-		# ------------------------------------------------
-		# OLD 5-COLUMN FORMAT
-		# ------------------------------------------------
-		if [[ -n "${c5:-}" ]]; then
-
-			ep="$c1"
-			series="$c2"
-			title="$c4"
-			full_name="$c5"
-
-		# ------------------------------------------------
-		# OLD 2-COLUMN FORMAT
-		# ------------------------------------------------
-		else
-
-			ep="$c1"
-			title="$c2"
-			series=""
-			full_name=""
-
-		fi
-
-		# Skip invalid rows
-		[[ -z "$ep" || -z "$title" ]] && continue
-
-		printf '%s,%s,%s,%s\n' \
-			"$ep" \
-			"$title" \
-			"$series" \
-			"$full_name" >> "$out_csv"
-
-		((converted_count+=1)) || :
-
-	done < "$src_csv"
-
-	echo
-	echo -e "${GR} = = > CSV Upgrade Complete.${NC}"
-	echo -e "${CYAN} = = > Rows Converted:${NC} ${YELLOW}$converted_count${NC}"
-	echo -e "${CYAN} = = > New Authority CSV:${NC} ${GREEN}$out_csv${NC}"
-	echo
+episode_select() {
+    local answer
+    if [[ -n "$EP_PATH" && "${EP_PATH%/*}" == "$PWD" ]]; then
+        episode_display_path "Active CSV" "$EP_PATH"
+        echo -e "${YELLOW}     1) Use Active CSV [Default]${NC}"
+        echo -e "${YELLOW}     2) Choose Another CSV${NC}"
+        echo -e "${YELLOW}     0.) Return${NC}"
+        prompt_menu_choice " = = > Choose [1-2 | 0.=return | Enter=1]: " answer || return 1
+        case "$answer" in
+            1|"") episode_load "$EP_PATH" "${1:-}"; return $? ;;
+            2) ;;
+            *) return 1 ;;
+        esac
+    fi
+    episode_pick "${1:-inspect}"
 }
 
-pick_episode_csv_file() {
-	local -a csvs=()
-	local choice
-
-	shopt -s nullglob nocaseglob
-
-	# --------------------------------------------------
-	# PRIORITY ORDER:
-	#   1) *episodes*.csv
-	#   2) episodes.csv
-	#   3) any remaining *.csv
-	#
-	# DEDUPE:
-	# - avoid same file appearing multiple times
-	# --------------------------------------------------
-	local seen
-	for seen in *episodes*.csv episodes.csv *.csv; do
-		[[ -f "$seen" ]] || continue
-
-		if [[ ! " ${csvs[*]} " =~ " ${seen} " ]]; then
-			csvs+=("$seen")
-		fi
-	done
-
-	shopt -u nullglob nocaseglob
-
-	if (( ${#csvs[@]} == 0 )); then
-		echo -e "${REB} = = > No CSV Files Found.${NC}" >&2
-		return 1
-	fi
-
-	echo -e "${CYAN} = = > Episode CSV Candidates:${NC}" >&2
-	local i
-	for i in "${!csvs[@]}"; do
-		printf '%b%5d)%b ' "$YELLOW" "$((i+1))" "$NC" >&2
-		factory_filename_line "" "${csvs[$i]}" >&2
-	done
-	echo >&2
-
-	echo -ne "${YELLOW} = = > Select CSV [number | 0.=return]: ${NC}${GREEN}" >&2
-	read -r choice
-	echo -e "${NC}" >&2
-
-	choice="${choice//[[:space:]]/}"
-	choice="${choice,,}"
-
-	if is_exit_token "$choice"; then
-		return 1
-	fi
-
-	if [[ ! "$choice" =~ ^[0-9]+$ ]] || (( choice < 1 || choice > ${#csvs[@]} )); then
-		echo -e "${REB} = = > Invalid CSV Selection.${NC}" >&2
-		return 1
-	fi
-
-	printf '%s\n' "${csvs[$((choice-1))]}"
+# Reuse the accepted order. The recovery planners consume two separators
+# only, so the remaining title is literal, even when it contains a pipe.
+read_episodes_csv_rows() {
+    local i=0 code
+    [[ "$1" == "$EP_PATH" && ${#EP_ORDER[@]} -gt 0 ]] || return 1
+    for code in "${EP_ORDER[@]}"; do
+        ((i+=1))
+        printf '%s|%s|%s\n' "$i" "$code" "${EP_TITLES[$code]}"
+    done
 }
+
+episode_write() {
+    local op=$1 src="" layout="" target="episodes.csv" opt
+    case "$op" in
+        edit)
+            echo -e "${YELLOW}     1) New${NC}"
+            echo -e "${YELLOW}     2) Edit / Append To Copy${NC}"
+            echo -e "${YELLOW}     3) Auto-number New List${NC}"
+            echo -e "${YELLOW}     0.) Return${NC}"
+            prompt_menu_choice " = = > Choose [1-3 | 0.=return]: " opt || return 1
+            case "$opt" in
+                1) ;;
+                2) episode_select || return 1; src="$EP_PATH"; layout="$EP_LAYOUT" ;;
+                3) op=auto ;;
+                *) return 1 ;;
+            esac ;;
+        rebuild) ;;
+        export|repair)
+            episode_select || return 1
+            src="$EP_PATH"; layout="$EP_LAYOUT" ;;
+    esac
+    if [[ "$op" == repair ]]; then
+        episode_engine repair "$src" "$layout"
+        return $?
+    fi
+    if [[ -n "$src" ]] || factory_occupied "$target"; then target="episodes.AUTH.csv"; fi
+    target="$(next_available_output_path "$target")" || return 1
+    episode_engine "$op" "$src" "$layout" "$target"
+}
+
+run_build_episodes() { episode_write edit || :; pause; }
 
 run_subtox_csv_authority_rename() {
-	local -a vids=("$@")
-	local csv_file
-	local file ext ep_code csv_hit csv_key ep_title clean_title prefix new_name
-	local changed=0 skipped=0
-	local -a rename_old=()
-	local -a rename_new=()
-
-	clear
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}          CSV AUTHORITY RENAME BY SxxExx        ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-	echo -e "${YELLOW} = = > This Mode Treats The Selected CSV As The Naming Authority.${NC}"
-	echo -e "${CYAN} = = > It Finds SxxExx In Each Filename, Looks Up The CSV Key + Title,${NC}"
-	echo -e "${CYAN}      Then Rebuilds The Filename And Drops Extra Tail Garbage.${NC}"
-	echo
-
-	csv_file="$(pick_episode_csv_file)" || {
-		echo -e "${YE} = = > CSV Authority Rename Cancelled: No CSV Selected.${NC}"
-		pause
-		return 0
-	}
-
-	echo
-	factory_filename_line "${CYAN} = = > Selected CSV:${NC} " "$csv_file"
-	echo
-
-	if ! ask_yes_no " = = > Build CSV-Authority Rename Plan Now? (y/n or 1/2): "; then
-		echo -e "${YELLOW} = = > CSV Authority Rename Cancelled.${NC}"
-		pause
-		return 0
-	fi
-
-	for file in "${vids[@]}"; do
-		[[ -f "$file" ]] || continue
-
-		ep_code="$(printf '%s\n' "$file" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
-
-		if [[ -z "$ep_code" ]]; then
-			echo -e "${YE} = = > [SKIP NO SxxExx]${NC} ${YELLOW}$file${NC}"
-			((skipped+=1)) || :
-			continue
+    local -a vids=("$@") rename_old=() rename_new=()
+    local file ep_code clean_title prefix ext new_name changed=0 skipped=0 already=0
+    episode_select authoritative || { pause; return 0; }
+    for file in "${vids[@]}"; do
+        [[ -f "$file" && ! "$file" =~ ^(SMC_|SUBPACKED_) ]] || continue
+		if [[ "${file%.*}" =~ [Ss][0-9]{1,2}[Ee][0-9]{1,3}[-+_.[:space:]]?[Ee][0-9] ]]; then
+			factory_filename_line "${YE} = = > [COMBINED EPISODES - REVIEW MANUALLY] ${NC}" "$file"
+			((skipped+=1)); continue
 		fi
-
-		csv_hit="$(
-			awk -F',' -v code="$ep_code" '
-				{
-					row_key=$1
-					title=$0
-					sub(/^[^,]*,/, "", title)
-
-					clean_key=row_key
-					gsub(/\r/, "", clean_key)
-					gsub(/^[ \t"]+|[ \t"]+$/, "", clean_key)
-
-					clean_title=title
-					gsub(/\r/, "", clean_title)
-					gsub(/^[ \t"]+|[ \t"]+$/, "", clean_title)
-
-					if (toupper(clean_key) ~ toupper(code)) {
-						print clean_key "|" clean_title
-						exit
-					}
-				}
-			' "$csv_file" 2>/dev/null
-		)"
-
-		if [[ -z "${csv_hit//[[:space:]]/}" || "$csv_hit" != *"|"* ]]; then
-			echo -e "${YE} = = > [SKIP NO CSV TITLE]${NC} ${YELLOW}$ep_code${NC} ${GREEN}$file${NC}"
-			((skipped+=1)) || :
-			continue
-		fi
-
-		csv_key="${csv_hit%%|*}"
-		ep_title="${csv_hit#*|}"
-
-		if [[ -z "${ep_title//[[:space:]]/}" ]]; then
-			echo -e "${YE} = = > [SKIP BLANK CSV TITLE]${NC} ${YELLOW}$ep_code${NC} ${GREEN}$file${NC}"
-			((skipped+=1)) || :
-			continue
-		fi
-
-		ext="${file##*.}"
-		clean_title="$(detox_title "$ep_title")"
-		clean_title="$(collection_detox_titlecase_words "$clean_title")"
-
-		prefix="${csv_key%%$ep_code*}"
-		prefix="$(strip_workflow_prefixes "$prefix")"
-		prefix="$(detox_title "$prefix")"
-		prefix="$(collection_detox_titlecase_words "$prefix")"
-		prefix="${prefix%_}"
-		prefix="${prefix%-}"
-		prefix="${prefix%.}"
+        if ! ep_code="$(collection_detox_extract_epcode "${file%.*}")" || [[ -z "${EP_TITLES[$ep_code]:-}" ]]; then
+            factory_filename_line "${YE} = = > [NO UNIQUE CSV MATCH] ${NC}" "$file"
+            ((skipped+=1)); continue
+        fi
+        clean_title="$(detox_title "${EP_TITLES[$ep_code]}")"
+        clean_title="$(collection_detox_titlecase_words "$clean_title")"
+        if [[ -z "$clean_title" ]]; then
+            factory_filename_line "${YE} = = > [EMPTY DETOX TITLE] ${NC}" "$file"
+            ((skipped+=1)); continue
+        fi
+        ext="${file##*.}"
+        prefix="${EP_SHOWS[$ep_code]}"
+        prefix="$(detox_title "$prefix")"
+        # Keep short series initials (SNW, DS9) in CSV rename prefixes.
+        local raw_prefix="$prefix" k
+        local -a originals=() formatted=()
+        prefix="$(collection_detox_titlecase_words "$prefix")"
+        IFS=_ read -ra originals <<< "$raw_prefix"
+        IFS=_ read -ra formatted <<< "$prefix"
+        for k in "${!formatted[@]}"; do
+            if [[ ${originals[k]:-} =~ ^[A-Z][A-Z0-9]{1,4}$ && ${originals[k],,} == "${formatted[k],,}" ]]; then
+                formatted[k]=${originals[k]}
+            fi
+        done
+        prefix=$(IFS=_; printf '%s' "${formatted[*]}")
+        prefix="${prefix%-}"
 
 		if [[ -n "$prefix" ]]; then
 			new_name="${prefix}_${ep_code}_${clean_title}.${ext}"
@@ -16412,7 +17039,7 @@ run_subtox_csv_authority_rename() {
 
 		if [[ "$file" == "$new_name" ]]; then
 			echo -e "${CYAN} = = > [ALREADY CSV-CORRECT]${NC} ${GREEN}$file${NC}"
-			continue
+            ((already+=1)); continue
 		fi
 
 		rename_old+=("$file")
@@ -16424,9 +17051,10 @@ run_subtox_csv_authority_rename() {
 	echo -e "${CYAN}        CSV AUTHORITY RENAME PREVIEW            ${NC}"
 	echo -e "${CYAN}================================================${NC}"
 	echo
-
+    echo -e "${CYAN} = = > Already correct: ${GR}$already${CYAN}   Skipped: ${YE}$skipped${NC}"
 	if (( ${#rename_old[@]} == 0 )); then
-		echo -e "${GR} = = > No Rename Changes Needed.${NC}"
+        echo -e "${CYAN} = = > Proposed Renames: ${GR}0${NC}"
+        echo -e "${YE} = = > No eligible changes. Check skipped files above.${NC}"
 		echo
 		pause
 		return 0
@@ -16435,23 +17063,29 @@ run_subtox_csv_authority_rename() {
 	local i
 	local -a display_rows=()
 	factory_transform_rows display_rows rename_old rename_new number
+    local -a reservations=()
+    factory_preview_checks display_rows rename_old rename_new reservations
 	printf '%s\n' "${display_rows[@]}"
-
+    episode_plan_clear "${reservations[@]}" || { pause; return 0; }
 	echo
 	echo -e "${CYAN} = = > Proposed Renames:${NC} ${YELLOW}${#rename_old[@]}${NC}"
 	echo
 
-	if ! ask_yes_no " = = > Apply These CSV Authority Renames? (y/n or 1/2): "; then
+	echo -e "${CYAN} = = > Apply These CSV Authority Renames?${NC}"
+    echo -e "${CYAN}     1) ${YELLOW}Yes${NC}"
+    echo -e "${CYAN}     2) ${YELLOW}No${NC}"
+    echo -e "${CYAN}     0.) ${YELLOW}Return${NC}"
+    if ! ask_yes_no " = = > Choose [1-2 | 0.=return]: "; then
 		echo -e "${YE} = = > CSV Authority Rename Cancelled. No Files Changed.${NC}"
 		echo
 		pause
 		return 0
 	fi
-
+    episode_current || { pause; return 0; }
 	factory_transform_rows display_rows rename_old rename_new plain ' = = > [CSV AUTH RENAMED]'
 	for i in "${!rename_old[@]}"; do
-		printf '%s\n' "${display_rows[i]}"
-		mv -- "${rename_old[$i]}" "${rename_new[$i]}"
+        factory_apply_pair "${rename_old[i]}" "${rename_new[i]}" "${reservations[i]:-}" || { ((skipped+=1)); continue; }
+        printf '%s\n' "${display_rows[i]}"
 		((changed+=1)) || :
 	done
 
@@ -16534,6 +17168,7 @@ run_subtox_extract_srt() {
     local -a vids=()
     local vid EP_CODE base outdir sub_count sub_i out_srt
     subtox_collect_video_targets vids
+    factory_filter_media vids
     if (( ${#vids[@]} == 0 )); then
         echo -e "${YE} = = > No Local Video Files Found.${NC}"
         pause
@@ -16553,18 +17188,18 @@ run_subtox_extract_srt() {
 		EP_CODE="$(printf '%s\n' "$vid" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 | tr '[:lower:]' '[:upper:]' || true)"
 
 		if [[ -z "${EP_CODE:-}" ]]; then
-			EP_CODE="$(basename "${vid%.*}")"
+			EP_CODE="$(basename -- "${vid%.*}")"
 			EP_CODE="$(strip_workflow_prefixes "$EP_CODE")"
 			EP_CODE="${EP_CODE// /_}"
 		fi
 
 		base="${vid%.*}"
-		outdir="subs_extracted/$(basename "$base")"
-		mkdir -p "$outdir"
+		outdir="subs_extracted/$(basename -- "$base")"
+		mkdir -p -- "$outdir"
 
 		sub_count="$(ffprobe -v error -select_streams s \
 			-show_entries stream=index \
-			-of csv=p=0 "$vid" 2>/dev/null | wc -l)"
+			-of csv=p=0 -- "$vid" 2>/dev/null | wc -l)"
 
 		if (( sub_count == 0 )); then
 			echo -e "${YE} = = > No Subtitle Streams Found:${NC} ${YELLOW}$vid${NC}"
@@ -16575,8 +17210,9 @@ run_subtox_extract_srt() {
 
 		for ((sub_i=0; sub_i<sub_count; sub_i++)); do
 			out_srt="$outdir/${EP_CODE}_track$(printf '%02d' "$sub_i").srt"
+    factory_require_vacant "$out_srt" || continue
 
-			if ffmpeg -hide_banner -loglevel error -nostdin -y \
+			if ffmpeg -hide_banner -loglevel error -nostdin -n \
 				-i "$vid" \
 				-map "0:s:$sub_i" \
 				-c:s srt \
@@ -16601,9 +17237,7 @@ run_subtox_extract_srt() {
 # =========================
 # PURPOSE:
 # - Hold The Existing Mission 1 Rename / Detox Logic
-# - This Wrapper Lets SUBTOX Mission 1 Split Cleanly Into:
-#     1) Standard Rename / Detox
-#     2) Recovery Rename From episodes.csv + Front Number Tags Or Preen
+# - Standard filename detection uses the same optional episode authority as Recovery.
 #
 # =========================
 run_subtox_standard_rename() {
@@ -16646,16 +17280,26 @@ run_subtox_standard_rename() {
 	echo -e "${YELLOW} = = > Preview Will Be Shown Before Any Rename Happens.${NC}"
 	echo
 
-	prompt_read " = = > Text To Put BEFORE SxxExx (blank = none): " title_prefix
-	prompt_read " = = > Text To Put AFTER SxxExx Before Title (blank = underscore): " title_suffix
-
+	prompt_read " = = > Text To Put BEFORE SxxExx (blank = none | 0.=return): " title_prefix
+	is_exit_token "$title_prefix" && return 0
+	prompt_read " = = > Text To Put AFTER SxxExx Before Title (blank = underscore | 0.=return): " title_suffix
+	is_exit_token "$title_suffix" && return 0
+    if [[ "$title_suffix" == */* ]]; then
+        echo -e "${RE} = = > A title separator cannot contain a path separator.${NC}"
+        pause; return 0
+    fi
 	[[ -z "$title_suffix" ]] && title_suffix="_"
 
-	if [[ -f "$csv_file" ]]; then
-		echo -e "${GREEN} = = > CSV Found:${NC} ${YELLOW}$csv_file${NC}"
-	else
-		echo -e "${YELLOW} = = > No episodes.csv found. Will Use Filename Text After SxxExx.${NC}"
-	fi
+    local use_csv=0
+    if [[ -n "$EP_PATH" && "${EP_PATH%/*}" == "$PWD" ]]; then csv_file="$EP_PATH"; fi
+    if [[ -f "$csv_file" ]]; then
+        factory_filename_line "${CYAN} = = > Available CSV: ${NC}" "$csv_file"
+        if ask_yes_no " = = > Use CSV titles where available? [1=yes | 2=filename only]: "; then
+            factory_require_tools "CSV title lookup" sha256sum || return 0
+            episode_load "$csv_file" || { pause; return 0; }
+            use_csv=1
+        fi
+    fi
 
 	for (( i=0; i<total; i++ )); do
 		file="${vids[$i]}"
@@ -16665,10 +17309,9 @@ run_subtox_standard_rename() {
 		EP_TOKEN=""
 
 		# Prefer proper SxxExx if already present.
-		EP_TOKEN="$(printf '%s\n' "$file" | grep -oiE 'S[0-9]{2}E[0-9]{2}' | head -1 || true)"
-
-		if [[ -n "$EP_TOKEN" ]]; then
-			EP_CODE="$(printf '%s\n' "$EP_TOKEN" | tr '[:lower:]' '[:upper:]')"
+        if [[ "$file" =~ [Ss][0-9]{1,2}[Ee][0-9]{1,3} ]]; then
+            EP_TOKEN="${BASH_REMATCH[0]}"
+            EP_CODE="$(collection_detox_extract_epcode "$file" || :)"
 		else
 			# Fallback detection for dirty TV patterns.
 			if [[ "$file" =~ ([0-9]{1,2})[xX\.-]([0-9]{2}) ]]; then
@@ -16688,44 +17331,7 @@ run_subtox_standard_rename() {
 
 		EP_TITLE=""
 
-		if [[ -f "$csv_file" ]]; then
-			EP_TITLE="$(
-				awk -F',' -v code="$EP_CODE" '
-					BEGIN { IGNORECASE=1 }
-					NR == 1 {
-						for (i=1; i<=NF; i++) {
-							h=tolower($i)
-							gsub(/^[ \t"]+|[ \t"]+$/, "", h)
-							if (h ~ /^(episode|ep|code|sxxexx|id)$/) code_col=i
-							if (h ~ /^(title|name|episode_title)$/) title_col=i
-						}
-					}
-					{
-						row_code=""
-						row_title=""
-
-						if (code_col) row_code=$code_col
-						else row_code=$1
-
-						gsub(/^[ \t"]+|[ \t"]+$/, "", row_code)
-
-						if (toupper(row_code) == toupper(code)) {
-							if (title_col) {
-								row_title=$title_col
-							} else {
-								row_title=$0
-								sub(/^[^,]*,/, "", row_title)
-							}
-
-							gsub(/\r/, "", row_title)
-							gsub(/^[ \t"]+|[ \t"]+$/, "", row_title)
-							print row_title
-							exit
-						}
-					}
-				' "$csv_file" 2>/dev/null
-			)"
-		fi
+        if (( use_csv )); then EP_TITLE="${EP_TITLES[$EP_CODE]:-}"; fi
 
 		EXT="${file##*.}"
 
@@ -16747,7 +17353,15 @@ run_subtox_standard_rename() {
 		)"
 
 		CLEAN_TITLE="$(detox_title "$TITLECASE_RAW")"
-
+        if [[ -z "$CLEAN_TITLE" ]]; then
+            factory_filename_line "${YE} = = > [SKIP NO USABLE TITLE] ${NC}" "$file"
+            ((skipped+=1)); continue
+        fi
+        if [[ -n "$EP_TITLE" ]]; then
+            echo -e "${CYAN} = = > Title source: ${GR}CSV${NC}"
+        else
+            echo -e "${CYAN} = = > Title source: ${BW}Filename${NC}"
+        fi
 		prefix_part="$(detox_title "$title_prefix")"
 		suffix_part="$title_suffix"
 
@@ -16775,7 +17389,7 @@ run_subtox_standard_rename() {
 	echo
 
 	if (( ${#rename_old[@]} == 0 )); then
-		echo -e "${GR} = = > No Rename Changes Needed.${NC}"
+		echo -e "${YE} = = > No eligible changes. Review skipped and unchanged counts.${NC}"
 		echo -e "${CYAN} = = > Already Correct:${NC} ${YELLOW}$already${NC}"
 		echo -e "${CYAN} = = > Skipped:${NC} ${YELLOW}$skipped${NC}"
 		echo
@@ -16785,8 +17399,10 @@ run_subtox_standard_rename() {
 
 	local -a display_rows=()
 	factory_transform_rows display_rows rename_old rename_new number
+    local -a reservations=()
+    factory_preview_checks display_rows rename_old rename_new reservations
 	printf '%s\n' "${display_rows[@]}"
-
+    if (( use_csv )); then episode_plan_clear "${reservations[@]}" || { pause; return 0; }; fi
 	echo
 	echo -e "${CYAN} = = > Proposed Renames:${NC} ${YELLOW}${#rename_old[@]}${NC}"
 	echo -e "${CYAN} = = > Already Correct:${NC} ${YELLOW}$already${NC}"
@@ -16799,16 +17415,11 @@ run_subtox_standard_rename() {
 		pause
 		return 0
 	fi
-
+    if (( use_csv )); then episode_current || { pause; return 0; }; fi
 	factory_transform_rows display_rows rename_old rename_new plain ' = = > [RENAMING]'
 	for i in "${!rename_old[@]}"; do
-		if [[ -e "${rename_new[$i]}" ]]; then
-			echo -e "${REB} = = > [SKIP EXISTS]${NC} ${YELLOW}${rename_new[$i]}${NC}"
-			continue
-		fi
-
-		printf '%s\n' "${display_rows[i]}"
-		mv -- "${rename_old[$i]}" "${rename_new[$i]}"
+        factory_apply_pair "${rename_old[i]}" "${rename_new[i]}" "${reservations[i]:-}" || { ((skipped+=1)); continue; }
+        printf '%s\n' "${display_rows[i]}"
 		((changed+=1)) || :
 	done
 
@@ -16836,7 +17447,7 @@ detox_pick_rows() {
         printf '%s = = > File Numbers [1-%d, e.g. 1 4 7 or 1,4,7 | 0.=return]: %s' "$YELLOW" "$total" "$GREEN"
         IFS=$' \t' read -r raw || return 1
         printf '%s\n' "$NC"
-        if is_exit_token "$raw" || [[ $raw == 0 ]]; then return 1; fi
+        if is_exit_token "$raw"; then return 1; fi
         if [[ ! $raw =~ ^[0-9]+(([[:space:]]*,[[:space:]]*|[[:space:]]+)[0-9]+)*$ ]]; then
             echo -e "${REB} = = > Invalid File Selection. Try Again.${NC}"
             continue
@@ -16862,12 +17473,25 @@ run_subtox_direct_detox() {
     local skipped=0 changed=0
     local -a originals=() proposed=() picks_list=() chosen=() changes=() rows=()
     echo -e "${CYAN} = = > DIRECT DETOX   |   Extensions Stay Intact${NC}"
-    echo -e "${YELLOW}     Enter or 0) Full Detox     P) Periods To Underscores Only${NC}"
-    echo -e "${CYAN}     Or enter the first underscore segment to clean, counting from the left.${NC}"
-    echo -e "${CYAN}     4 preserves the first three segments. Shorter names are skipped.${NC}"
-    echo -e "${CYAN}     Example: TNG_USA_S01E01_hello.there.mkv becomes TNG_USA_S01E01_Hello_There.mkv${NC}"
+    echo
+    echo -e "${YELLOW}     ENTER)  Standard Detox Entire Filename (Default)${NC}"
+    echo -e "${YELLOW}         0)  Same As ENTER${NC}"
+    echo -e "${YELLOW}         P)  Replace Periods With Underscores ONLY${NC}"
+    echo -e "${YELLOW}        0.)  Return${NC}"
+    echo
+    echo -e "${CYAN}     Or Enter The Number Of The First Segment To Detox.${NC}"
+    echo -e "${CYAN}     Count From The Left. Underscores Separate Segments.${NC}"
+    echo
+    echo -e "              ${CYAN}TNG${NC}_${YELLOW}USA${NC}_${MAGENTA}S01E01${NC}_${GREEN}hello.there${NC}.mkv"
+    echo -e "               ${CYAN}1${NC}   ${YELLOW}2${NC}     ${MAGENTA}3${NC}        ${GREEN}4${NC}"
+    echo
+    echo -e "${CYAN}     Enter 4 To Keep Segments 1 Through 3 Exactly As Written.${NC}"
+    echo -e "${CYAN}     Names Without A Fourth Segment Are Skipped.${NC}"
+    echo -e "${YELLOW}       Before   TNG_USA_S01E01_hello.there.mkv${NC}"
+    echo -e "${GREEN}       After    TNG_USA_S01E01_Hello_There.mkv${NC}"
+    echo
     while true; do
-        printf '%s = = > Begin Detox [0=full | segment | P | 0.=return]: %s' "$YELLOW" "$GREEN"
+        printf '%s = = > Begin Detox [Enter=Standard | P | Segment Number | 0.=return]: %s' "$YELLOW" "$GREEN"
         IFS=$' \t' read -r segment || return 0
         printf '%s\n' "$NC"
         if is_exit_token "$segment"; then return 0; fi
@@ -16876,6 +17500,7 @@ run_subtox_direct_detox() {
         [[ $segment == p || $segment =~ ^(0|[1-9][0-9]{0,8})$ ]] && break
         echo -e "${REB} = = > Invalid Segment Or Mode.${NC}"
     done
+    if [[ $segment != p ]]; then factory_require_tools "Title cleanup" sed awk || return 0; fi
     for file in "$@"; do
         [[ "$file" =~ ^(SMC_|SUBPACKED_) ]] && continue
         [[ -f "$file" ]] || continue
@@ -16925,6 +17550,7 @@ run_subtox_direct_detox() {
         return 0
     fi
     factory_transform_rows rows originals proposed number
+    factory_preview_checks rows originals proposed
     printf '%s\n' "${rows[@]}"
     echo
     echo -e "  ${YELLOW}1) Apply Selected Changes (One Or More)${NC}"
@@ -16934,7 +17560,7 @@ run_subtox_direct_detox() {
         printf '%s = = > Select Option [1-2 | 0.=return]: %s' "$YELLOW" "$GREEN"
         IFS=$' \t' read -r choice || return 0
         printf '%s\n' "$NC"
-        if is_exit_token "$choice" || [[ $choice == 0 ]]; then return 0; fi
+        if is_exit_token "$choice"; then return 0; fi
         case $choice in
             1) detox_pick_rows picks_list "${#originals[@]}" || return 0; break ;;
             2) picks_list=("${!originals[@]}"); break ;;
@@ -16947,31 +17573,42 @@ run_subtox_direct_detox() {
     done
     echo -e "${CYAN}         SELECTED DETOX CHANGES                 ${NC}"
     factory_transform_rows rows chosen changes plain
+    local -a reservations=()
+    factory_preview_checks rows chosen changes reservations
     printf '%s\n' "${rows[@]}"
     if ! ask_yes_no " = = > Apply Detox Renames? (y/n or 1/2): "; then
         echo -e "${YELLOW} = = > Detox Cancelled.${NC}"
         pause
         return 0
     fi
+    local protected=0 failed=0 rc
     factory_transform_rows rows chosen changes plain ' = = > [RENAMED]'
     for i in "${!chosen[@]}"; do
         file=${chosen[i]}
         new_name=${changes[i]}
-        if [[ -e "$new_name" || -L "$new_name" ]]; then
-            printf '%s = = > [SKIP EXISTS]%s %s%q%s\n' "$REB" "$NC" "$YELLOW" "$new_name" "$NC"
+        if [[ ! -f $file ]]; then
+            printf '%s = = > [SOURCE MISSING] %q%s\n' "$REB" "$file" "$NC"
+            ((failed+=1))
             continue
         fi
-        if [[ -f "$file" ]] && mv -nT -- "$file" "$new_name" && [[ ! -e $file && ! -L $file ]]; then
+        if factory_apply_pair "$file" "$new_name" "${reservations[i]:-}"; then
             printf '%s\n' "${rows[i]}"
             ((changed+=1))
             if [[ "${barfix_detox_active:-0}" == 1 ]]; then
                 barfix_renamed["$file"]="$new_name"
             fi
         else
-            printf '%s = = > [RENAME FAILED OR SKIPPED] %q%s\n' "$REB" "$file" "$NC"
+            rc=$?
+            if ((rc == 2)); then ((protected+=1)); else ((failed+=1)); fi
         fi
     done
     echo -e "${GR} = = > Direct Detox Complete. Renamed $changed of ${#chosen[@]}.${NC}"
+    if ((protected)); then
+        local noun=Files
+        if ((protected == 1)); then noun=File; fi
+        echo -e "${YE} = = > Protected $protected $noun From Naming Collisions.${NC}"
+    fi
+    if ((failed)); then echo -e "${REB} = = > Rename Failures: $failed${NC}"; fi
     pause
     return 0
 }
@@ -17008,7 +17645,7 @@ export_recovery_directory_file_list() {
 	rm -f -- "$scan_file"
 	for path in "${paths[@]}"; do
 		name="${path##*/}"
-		[[ "$name" =~ ^filenames(_recursive)?(_[0-9]+)?\.txt$ ]] && continue
+		[[ "${name,,}" =~ ^filenames(_recursive)?(_[0-9]+)?\.txt$ ]] && continue
 		if [[ "$path" == *$'\n'* || "$path" == *$'\r'* ]]; then
 			echo -e "${REB} = = > Cannot Export A Filename Containing A Line Break.${NC}"
 			return 1
@@ -17017,6 +17654,7 @@ export_recovery_directory_file_list() {
 	done
 
 	# Name resolved before writing. noclobber protects a newly occupied path.
+    factory_require_vacant "$out" || return 1
 	if ! (set -o noclobber; { if (( ${#inventory[@]} )); then printf '%s\n' "${inventory[@]}"; fi; } > "$out"); then
 		echo -e "${REB} = = > Inventory Write Failed. Check Output Path / Free Space:${NC} ${WHITE}$out${NC}"
 		return 1
@@ -17051,178 +17689,281 @@ run_recovery_directory_file_list_menu() {
 	done
 }
 
-# =========================
-# #MARKER: SUBTOX RECOVERY RENAME WRAPPER
-# =========================
-# PURPOSE:
-# - Explain Recovery Mode Clearly
-# - Require Front-Number-Tagged Files
-# - Hand Off To The Recovery Rename Pipeline
-# =========================
-run_subtox_recovery_rename() {
-	local -a vids=("$@")
-	local recovery_choice
-
-	while true; do
-		clear
-		echo -e "${CYAN}================================================${NC}"
-		echo -e "${CYAN}              RECOVERY RENAME MENU              ${NC}"
-		echo -e "${CYAN}================================================${NC}"
-		echo
-		echo -e "${YELLOW} = = > Choose Recovery Method:${NC}"
-		echo
-		echo -e "${YELLOW}     1) Recover By Matching Surviving Filename Tail To episodes.csv${NC}"
-		echo -e "${YELLOW}     2) Recover By Front Number Tags${NC}"
-		echo -e "${YELLOW}     3) CSV Authority Rename By SxxExx${NC}"
-		echo -e "${YELLOW}     4) Export Directory File List To TXT${NC}"
-		echo
-		echo -e "${YELLOW}     0.) Return${NC}"
-		echo
-		echo -e "${YELLOW}"
-		read -r -p " = = > Select option [1-4 | 0.=return]: ${NC}${GREEN}" recovery_choice
-		echo -e "${NC}"
-
-		recovery_choice="${recovery_choice//[[:space:]]/}"
-
-		if is_exit_token "$recovery_choice"; then
-			return 0
-		fi
-
-		case "$recovery_choice" in
-			1)
-				run_subtox_recovery_tail_match "${vids[@]}"
-				;;
-			2)
-				run_subtox_recovery_number_tag "${vids[@]}"
-				;;
-			3)
-				run_subtox_csv_authority_rename "${vids[@]}"
-				;;
-			4)
-				run_recovery_directory_file_list_menu
-				;;
-			*)
-				echo -e "${REB} = = > Invalid Selection.${NC}"
-				pause
-				;;
-		esac
-		subtox_collect_video_targets vids
-	done
+# ============================================================
+# #MARKER: TESTING GROUNDS / FILENAME FIXTURES
+# ============================================================
+# Literal, zero-byte names only. No eval, recursive copies, resets or deletions.
+factory_fixture_names() {
+    cat <<'FACTORY_NAMES'
+--TEST_045_Double_Leading_Hyphen.mkv
+-TEST_028_Actual_Leading_Dash.mkv
+ROMAN_001_Star_Trek_III.mkv
+ROMAN_002_Star_Trek-Part-IV.mkv
+ROMAN_003_Star_Trek_Part_ii.mkv
+ROMAN_004_Star_Trek-Part-II.mkv
+ROMAN_005_Star_Trek_(VIII).mkv
+ROMAN_006_Rocky_II.mkv
+ROMAN_007_Rocky_III.mkv
+ROMAN_008_Episode_XXVII.mkv
+ROMAN_009_Chapter_XXXIX.mkv
+ROMAN_010_The_Maquis-Part-II.mkv
+ROMAN_011_The_Maquis-PartII.mkv
+ROMAN_012_The_Final_Mix.mkv
+ROMAN_013_The_Quiet_Life.mkv
+ROMAN_014_The_Civil_War.mkv
+ROMAN_015_The_Living_Daylights.mkv
+ROMAN_016_Mission_Impossible_III.mkv
+ROMAN_017_The_Godfather_Part_II.mkv
+ROMAN_018_The_Godfather_Part_iii.mkv
+ROMAN_019_Star_Wars_Episode_IV_A_New_Hope.mkv
+ROMAN_020_Rocky_(II).mkv
+ROMAN_021_Rocky_[III].mkv
+ROMAN_022_The_Return-Part-XII.mkv
+ROMAN_023_The_Return-Part-12.mkv
+ROMAN_024_The_Return-Part12.mkv
+ROMAN_025_The_Return-Partxii.mkv
+ROMAN_026_The_Return-Part_XXI.mkv
+ROMAN_027_The_Return-Part-XXIX.mkv
+ROMAN_028_The_Return-Part-XXXIX.mkv
+ROMAN_029_The_Return-Part-XL.mkv
+ROMAN_030_The_Return-Part-L.mkv
+SMC_TNG_USA_S01E23_leave.me.alone.mkv
+TEST_001_Already_Perfect.mkv
+TEST_002_Multiple___Underscores.mkv
+TEST_003_Leading_and_Trailing___.mkv
+TEST_004_It's_a_Wonderful_Life.mkv
+TEST_005_Rock_&_Roll.mkv
+TEST_006_Mission_(Impossible)_[1996].mkv
+TEST_007_Star_Trek_III.mkv
+TEST_008_Star_Trek_IV.mkv
+TEST_009_Star_Trek_VIII.mkv
+TEST_010_The_Maquis_Part_1.mkv
+TEST_011_The_Maquis-Part-II.mkv
+TEST_012_Café_Déjà_Vu.mkv
+TEST_013_München_Über_Alles.mkv
+TEST_014_日本語_Chinese_中文.mkv
+TEST_015_100%_Complete.mkv
+TEST_016_Hello#World!.mkv
+TEST_017_A+B=C.mkv
+TEST_018_Questionable;Filename.mkv
+TEST_019_Double  Internal  Spaces.mkv
+TEST_020_This.Is.A.Test.MKV
+TEST_021_S01E01-E02_Combined.mkv
+TEST_022_S01E01_E02_Combined.mkv
+TEST_023_1999_2001_2010.mkv
+TEST_024_A|B|C.mkv
+TEST_025_$Dollar_Signs.mkv
+TEST_026_`Backticks`.mkv
+TEST_027_Leading-Dash-Test.mkv
+TEST_029_Collision.Test.mkv
+TEST_029_Collision_Test.mkv
+TEST_030_Different.Extension.mov
+TEST_031_Single.mkv
+TEST_032_.mkv
+TEST_033_abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789_abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789.mkv
+TEST_034_Mixed.Extension.MkV
+TEST_035_Leading_and_trailing_spaces .mkv
+TEST_036_The_Quick_Brown_Fox!.mkv
+TEST_037_The_Quick_Brown_Fox?.mkv
+TEST_038_Colon:Subtitle.mkv
+TEST_039_Asterisk*Test.mkv
+TEST_040_He_Said_"Hello".mkv
+TEST_041_Greater>Than.mkv
+TEST_042_Less<Than.mkv
+TEST_043_Back\Slash.mkv
+TEST_044_--Double-Hyphen.mkv
+TEST_046_The_🚀_Launch.mkv
+TEST_047_Straight_Apostrophe.mkv
+TEST_048_It’s_A_Curly_Apostrophe.mkv
+TEST_049_S01E01-S01E02_Double.mkv
+TEST_050_S01E01andE02_Double.mkv
+TNG_USA_S01E01_encounter.at.farpoint.mkv
+TNG_USA_S01E02_the NAKED now.mkv
+TNG_USA_S01E03_CODE.of.HONOR.mkv
+TNG_USA_S01E04_the_last_OUTPOST.mkv
+TNG_USA_S01E05_where.no.one.has.gone.before.mkv
+TNG_USA_S01E06_lonely among us.mkv
+TNG_USA_S01E07_JUSTICE.mkv
+TNG_USA_S01E08_the.battle.mkv
+TNG_USA_S01E09_hide & Q.mkv
+TNG_USA_S01E10_haven.mkv
+TNG_USA_S01E11_the.big.goodbye.mkv
+TNG_USA_S01E12_DATALORE.mkv
+TNG_USA_S01E13_angel.one.mkv
+TNG_USA_S01E14_11001001.special.edition.mkv
+TNG_USA_S01E15_too SHORT a SEASON.mkv
+TNG_USA_S01E16_when.the.bough.breaks.mkv
+TNG_USA_S01E17_home.soil.mkv
+TNG_USA_S01E18_coming.of.age.mkv
+TNG_USA_S01E19_heart.of.glory.mkv
+TNG_USA_S01E20_the.arsenal.of.freedom.mkv
+TNG_USA_S01E21_this.is.an.excessively.long.filename.designed.to.test.the.terminal.wrapping.and.arrow.alignment.mechanism.mkv
+TNG_USA_S01E22_café.DÉJÀ.vu.mkv
+TNG_USA_S02E01_the.child.MKV
+TNG_USA_S02E02_where.silence.has.lease.mp4
+TNG_USA_S02E03_elementary.dear.data.avi
+TNG_USA_S02E04_the..outrageous...okona.mkv
+TNG_USA_S02E05_loud_as_a_whisper.mkv
+TNG_USA_S02E06_the.schizoid.man.mkv
+TNG_USA_S02E07_un-natural.selection.mkv
+TNG_USA_S02E08_a.matter.of.honor.mkv
+TNG_USA_S02E09_the.measure.of.a.man.mkv
+TNG_USA_S02E10_the.dauphin.mkv
+TNG_USA_S02E11_contagion.mkv
+TNG_USA_S02E12_the.royale.mkv
+TNG_USA_S02E13_time.squared.mkv
+TNG_USA_S02E14_the.icarus.factor.mkv
+TNG_USA_S02E15_pen.pals.mkv
+TNG_USA_S02E16_Q.who.mkv
+TNG_USA_S02E17_samaritan.snare.mkv
+TNG_USA_S02E18_up.the.long.ladder.mkv
+TNG_USA_S02E19_manhunt.mkv
+TNG_USA_S02E20_the.emissary.mkv
+TNG_USA_S02E21_peak.performance.mkv
+TNG_USA_S02E22_shades.of.gray.mkv
+TNG_short.mkv
+FACTORY_NAMES
 }
 
-run_subtox_recovery_tail_match() {
-	local -a vids=("$@")
-	local -a plan_rows=()
-	local csv_file
-
-	clear
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}         RECOVERY BY SURVIVING TAIL MATCH       ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-	echo -e "${CYAN} = = > This Path Uses A Selected Episode CSV File.${NC}"
-	echo -e "${CYAN} = = > Factory Will Try To Match The Surviving Filename Tail${NC}"
-	echo -e "${CYAN}      Against Detoxed Titles In The Selected CSV.${NC}"
-	echo
-	echo -e "${YELLOW} = = > This Is STRICT Recovery.${NC}"
-	echo -e "${YELLOW} = = > Any Missing Or Ambiguous Match Will Abort The Plan.${NC}"
-	echo
-
-	csv_file="$(pick_episode_csv_file)" || {
-		echo -e "${YE} = = > Tail-Match Recovery Cancelled: No CSV Selected.${NC}"
-		pause
-		return 0
-	}
-
-	echo
-	factory_filename_line "${CYAN} = = > Selected CSV:${NC} " "$csv_file"
-	echo
-
-	if ! ask_yes_no " = = > Build Tail-Match Recovery Plan Now? (y/n or 1/2): "; then
-		echo -e "${YELLOW} = = > Tail-Match Recovery Cancelled.${NC}"
-		echo
-		return 0
-	fi
-
-	mapfile -t plan_rows < <(build_recovery_tail_match_plan "$csv_file" "${vids[@]}")
-	if (( ${#plan_rows[@]} == 0 )); then
-		echo -e "${REB} = = > Tail-Match Recovery Plan Could Not Be Built.${NC}"
-		echo
-		pause
-		return 0
-	fi
-
-	if preview_and_apply_plan_rows "${plan_rows[@]}"; then
-		echo -e "${GREEN} = = > Tail-Match Recovery Complete.${NC}"
-	else
-		echo -e "${REB} = = > Tail-Match Recovery Ended With An Error.${NC}"
-	fi
-
-	echo
-	pause
-	return 0
+factory_fixture_create() {
+    # Read the approved names over fd 3. Exclusive creation is intentional even
+    # in a fresh directory. A case-insensitive volume may merge different names.
+    python3 -IS - "$1" "$GR" "$YE" "$REB" "$NC" 3<&0 <<'PYFIX'
+import os, sys
+dest, green, yellow, red, reset = sys.argv[1:]
+names = os.fdopen(3,'rb').read().split(b'\0')[:-1]
+if not names or any(n in (b'',b'.',b'..') or b'/' in n for n in names):
+    sys.exit(1)
+parent, leaf = os.path.split(dest)
+flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+try:
+    os.makedirs(parent, exist_ok=True)
+    root = os.open(parent, flags)
+    os.mkdir(leaf, 0o700, dir_fd=root)
+    folder = os.open(leaf, flags, dir_fd=root)
+except OSError as exc:
+    print(red+' = = > Cannot create a fresh test folder. '+repr(exc)+reset)
+    sys.exit(1)
+made = 0
+for name in names:
+    try:
+        fd = os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+        os.close(fd)
+        made += 1
+    except OSError as exc:
+        print(yellow+' = = > [SKIP] '+repr(os.fsdecode(name))+'  '+exc.strerror+reset)
+os.close(folder)
+os.close(root)
+print((green if made == len(names) else yellow)+
+      f' = = > Created {made} of {len(names)} empty files. Skipped {len(names)-made}.'+reset)
+if made != len(names):
+    print(yellow+'     The set is incomplete. Check filename and case support on this drive.'+reset)
+PYFIX
 }
 
-run_subtox_recovery_number_tag() {
-	local -a vids=("$@")
-	local -a plan_rows=()
-	local csv_file
+# Generate two small playable files in an exclusively created directory.
+# A failed encode leaves the new directory available for inspection.
+factory_rescue_fixtures() (
+    local dest=$1 clean="$1/CONTROL.mkv" gap="$1/VIDEO_GAP.mkv" file count
+    local -a ff=(ffmpeg -nostdin -hide_banner -v error -n)
+    factory_require_vacant "$dest" || return 1
+    mkdir -p -- "${dest%/*}" && mkdir -- "$dest" || return 1
+    "${ff[@]}" -f lavfi -i testsrc2=s=320x180:r=25:d=5 -f lavfi -i sine=frequency=440:duration=5 \
+        -c:v libx264 -threads 2 -c:a aac "$clean" || return 1
+    "${ff[@]}" -i "$clean" -vf "select='not(between(n,25,74))'" -fps_mode vfr \
+        -c:v libx264 -threads 2 -c:a copy "$gap" || return 1
+    for file in "$clean" "$gap"; do
+        "${ff[@]}" -xerror -i "$file" -map 0:v:0 -map 0:a:0 -f null - || return 1
+        count=$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 -- "$file") || return 1
+        if [[ $file == "$clean" ]]; then [[ $count == 125 ]] || return 1
+        else [[ $count == 75 ]] || return 1; fi
+    done
+    echo -e "${GR} = = > Verified CONTROL.mkv (125 frames) and VIDEO_GAP.mkv (75 frames).${NC}"
+    echo -e "${CYAN}     Compare these in Media Truth Probe. Audio continues through the two-second video gap.${NC}"
+)
 
-	clear
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}          RECOVERY RENAME FROM CSV ORDER        ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-	echo -e "${YELLOW} = = > This Mode Is For Broken Filenames That Lost SxxExx.${NC}"
-	echo -e "${CYAN} = = > Files Must Start With A Numeric Tag At The VERY Front.${NC}"
-	echo -e "${CYAN} = = > Accepted Examples:${NC}"
-	echo -e "${GREEN}      001_File.mkv${NC}"
-	echo -e "${GREEN}      002-Whatever.mp4${NC}"
-	echo
-	echo -e "${CYAN} = = > Recovery Pairing Rule:${NC}"
-	echo -e "${CYAN}      File Tag Order 001 / 002 / 003 ...${NC}"
-	echo -e "${CYAN}      matches selected CSV row order 1 / 2 / 3 ...${NC}"
-	echo
-	echo -e "${YELLOW} = = > CSV Row Keys May Contain Extra Prefixes.${NC}"
-	echo -e "${YELLOW} = = > Factory Will Extract SxxExx Anywhere In The CSV Key Column.${NC}"
-	echo
-	echo -e "${YELLOW} = = > Factory Will Preview Every Rename Before Applying Anything.${NC}"
-	echo
-
-	csv_file="$(pick_episode_csv_file)" || {
-		echo -e "${YE} = = > Recovery Rename Cancelled: No CSV Selected.${NC}"
-		pause
-		return 0
-	}
-
-	echo
-	factory_filename_line "${CYAN} = = > Selected CSV:${NC} " "$csv_file"
-	echo
-
-	if ! ask_yes_no " = = > Continue Into Recovery Rename Mode? (y/n or 1/2): "; then
-		echo -e "${YELLOW} = = > Recovery Rename Cancelled.${NC}"
-		echo
-		return 0
-	fi
-
-	mapfile -t plan_rows < <(build_recovery_rename_plan "$csv_file")
-
-	if (( ${#plan_rows[@]} == 0 )); then
-		echo -e "${REB} = = > Recovery Rename Plan Could Not Be Built.${NC}"
-		echo
-		pause
-		return 0
-	fi
-
-	if preview_and_apply_plan_rows "${plan_rows[@]}"; then
-		echo -e "${GREEN} = = > Recovery Rename Complete.${NC}"
-	else
-		echo -e "${REB} = = > Recovery Rename Ended With An Error.${NC}"
-	fi
-
-	echo
-	pause
-	return 0
+factory_testing_grounds() {
+    local root="" parent="$PWD" choice entered leaf dest item source
+    local -a names=()
+    # Reuse a Testing_Grounds ancestor when launched inside an existing test bed.
+    while [[ $parent != / && -n $parent ]]; do
+        if [[ ${parent##*/} == Testing_Grounds ]]; then root=$parent; break; fi
+        parent=${parent%/*}
+    done
+    if [[ -z $root ]]; then
+        root="$FACTORY_HOME/Testing_Grounds"
+        [[ ${FACTORY_HOME##*/} != Testing_Grounds ]] || root=$FACTORY_HOME
+        if [[ -d $PWD/Testing_Grounds ]]; then root="$PWD/Testing_Grounds"; fi
+    fi
+    clear
+    echo -e "${CYAN} = = > TESTING GROUNDS | Test Set Generator${NC}"
+    echo -e "${YELLOW}     1) Full Filename Set (127)${NC}"
+    echo -e "${YELLOW}     2) Case Collisions Only (7)${NC}"
+    echo -e "${YELLOW}     3) Roman Numerals Only (30)${NC}"
+    echo -e "${YELLOW}     4) Use My Filename testing sources Folder (Media Names Only)${NC}"
+    echo -e "${CYAN}     5)${YELLOW} Playable Rescue Pair (5 Seconds, Test Tone, Video Gap)${NC}"
+    echo -e "${YELLOW}     0.) Return${NC}"
+    echo
+    echo -e "${CYAN}     Sets 1–4 create empty files for filename tests and previews only.${NC}"
+    echo -e "${CYAN}     Existing folders stay intact. Repeat runs get a numbered folder.${NC}"
+    prompt_menu_choice " = = > Select Set [1-5 | 0.=return]: " choice || return 0
+    case "$choice" in
+        1|2|4) ;;
+        3) factory_require_tools "Roman fixture list" grep || return 0 ;;
+        5) factory_require_tools "Rescue test files" ffmpeg ffprobe || return 0 ;;
+        0.|q|Q|'') return 0 ;;
+        *) echo -e "${REB} = = > Invalid Selection.${NC}"; pause; return 0 ;;
+    esac
+    printf '%s = = > Testing Grounds folder%s  %s%s%s\n' "$CYAN" "$NC" "$YELLOW" "$root" "$NC"
+    prompt_read " = = > Enter To Use This Folder Or Type A Folder Path [0.=return]: " entered || return 0
+    if is_exit_token "$entered"; then return 0; fi
+    root=${entered:-$root}
+    [[ $root == /* ]] || root="$PWD/$root"
+    root="$(realpath -m -- "$root")" || { pause; return 0; }
+    if [[ $choice == 5 ]]; then
+        dest=$(next_available_output_path "$root/RESCUE_TEST") || { pause; return 0; }
+        factory_filename_line "${CYAN} = = > New folder ${NC}" "$dest"
+        ask_yes_no " = = > Generate Two Playable Test Videos? (y/n or 1/2): " || return 0
+        if ! factory_rescue_fixtures "$dest"; then
+            echo -e "${REB} = = > Generation or verification failed. Check for partial files.${NC}"
+        fi
+        pause; return 0
+    fi
+    leaf=FACTORY_TEST
+    case "$choice" in
+        1) mapfile -t names < <(factory_fixture_names) ;;
+        2) leaf=CASE_COLLISION_TEST
+           names=(Star_Trek_IV.mkv Star_Trek_iv.mkv THE_MATRIX.mkv The_Matrix.MKV
+                  The_Matrix.MkV The_Matrix.mkv the_matrix.mkv) ;;
+        3) leaf=ROMAN_TEST
+           mapfile -t names < <(factory_fixture_names | grep '^ROMAN_') ;;
+        4) source="$root/Filename testing sources"
+           if [[ -L $source || ! -d $source || ! -r $source || ! -x $source ]]; then
+               printf '%s = = > Cannot read %q%s\n' "$REB" "$source" "$NC"
+               pause; return 0
+           fi
+           for item in "$source"/*; do
+               [[ -f $item && ! -L $item ]] || continue
+               case "${item,,}" in
+                   *.mkv|*.mp4|*.avi|*.mov|*.mpg|*.mpeg|*.ts|*.m4v|*.ogv|*.flv|*.3gp|*.divx|*.webm|*.xvid|*.wmv|*.lrv)
+                       names+=("${item##*/}") ;;
+               esac
+           done ;;
+    esac
+    if (( ! ${#names[@]} )); then
+        echo -e "${YE} = = > No Media Names Found. Nothing Created.${NC}"
+        pause; return 0
+    fi
+    dest="$(next_available_output_path "$root/$leaf")" || { pause; return 0; }
+    printf '%s = = > New folder%s  %s%s%s\n' "$CYAN" "$NC" "$YELLOW" "$dest" "$NC"
+    echo -e "${CYAN} = = > Empty files to create: ${GREEN}${#names[@]}${NC}"
+    if ! ask_yes_no " = = > Create This Test Set? (y/n or 1/2): "; then return 0; fi
+    if ! factory_require_vacant "$dest" ||
+       ! printf '%s\0' "${names[@]}" | factory_fixture_create "$dest"; then
+        echo -e "${REB} = = > Test Set Creation Stopped. Check The Destination.${NC}"
+    fi
+    pause
+    return 0
 }
 
 # =========================
@@ -17242,8 +17983,8 @@ run_subtox_recovery_number_tag() {
 # - Give CSV / Naming Authority Work Its Own Honest Home
 #
 # IMPORTANT:
-# - episodes.csv work belongs here now, not under Intro Detection
-# - Reverse CSV rebuild gets a real menu slot even if still stubbed
+# - CSV authority tools now open from Filename Repair / Subtitlez option 4.
+# - Specialized recovery lives under CSV / Naming Authority Tools.
 # =========================
 run_subtox_rename_menu() {
 	local -a vids=()
@@ -17257,14 +17998,14 @@ run_subtox_rename_menu() {
 		echo -e "${CYAN}================================================${NC}"
 		echo
 		echo -e "${YELLOW}     1) Rename Using Detected Pattern In Filenames${NC}"
-		echo -e "${YELLOW}     2) Recovery / Rebuild File Names${NC}"
+        echo -e "${YELLOW}     2) Filename Portability Audit (Read Only)${NC}"
 		echo -e "${YELLOW}     3) Detox Existing File Names In This Folder${NC}"
-		echo -e "${YELLOW}     4) CSV / Naming Authority Tools${NC}"
-		echo -e "${YELLOW}     5) Full Collection Folder Recursive Filename Detox Scan${NC}"
+        echo -e "${YELLOW}     5) Recursive Collection DETOX / Review / Undo${NC}"
+        echo -e "${YELLOW}     6) Testing Grounds / Filename and Rescue Tests${NC}"
 		echo
 		echo -e "${YELLOW}     0.) Return${NC}"
 		echo
-		echo -ne "${YELLOW} = = > Select Option [1-5 | 0.=return]: ${NC}${GREEN}"
+		echo -ne "${YELLOW} = = > Select Option [1-3,5-6 | 0.=return]: ${NC}${GREEN}"
 		read -r rename_choice
 		rename_choice="${rename_choice//[[:space:]]/}"
 		echo -e "${NC}"
@@ -17273,22 +18014,31 @@ run_subtox_rename_menu() {
 			return 0
 		fi
 
+    case "$rename_choice" in
+        1) factory_require_tools "Standard rename" python3 awk sed grep || continue ;;
+        2) factory_require_tools "Portability audit" python3 || continue ;;
+        3) factory_require_tools "Direct Detox" python3 || continue ;;
+        5) factory_require_tools "Collection Detox" python3 awk sed grep sha256sum || continue ;;
+        6) factory_require_tools "Testing Grounds" python3 || continue ;;
+    esac
 		case "$rename_choice" in
 			1)
 				run_subtox_standard_rename "${vids[@]}"
 				;;
 			2)
-				run_subtox_recovery_rename "${vids[@]}"
+                factory_audit_names
 				;;
 			3)
 				run_subtox_direct_detox "${vids[@]}"
 				;;
 			4)
-				run_subtox_csv_menu
+                echo -e "${CYAN} = = > CSV / Naming Authority Tools moved to Main > 3 > 4.${NC}"
+                pause
 				;;
 			5)
 				run_collection_detox_scan_only
 				;;
+            6) factory_testing_grounds ;;
 			*)
 				echo
 				echo -e "${REB} = = > Invalid Selection.${NC}"
@@ -17311,311 +18061,91 @@ run_subtox_rename() {
     run_subtox_rename_menu
 }
 
-# =========================
-# #MARKER: SUBTOX CSV / NAMING AUTHORITY MENU
-# =========================
-# PURPOSE:
-# - Keep episodes.csv authority tools near Rename / Detox workflows
-# - Separate naming authority work from Intro Detection work
-# - Provide one place for both:
-#     1) manual append builder
-#     2) future reverse rebuild from known-good filenames
-#
-# IMPORTANT:
-# - Manual append builder exists now
-# - Reverse rebuild writer is intentionally stubbed until implemented
-# =========================
+# #MARKER: CSV / NAMING AUTHORITY TOOLS
 run_subtox_csv_menu() {
-	local csv_choice
-	local -a vids=()
-
-	while true; do
-		clear
-		echo -e "${CYAN}================================================${NC}"
-		echo -e "${CYAN}          CSV / NAMING AUTHORITY TOOLS          ${NC}"
-		echo -e "${CYAN}================================================${NC}"
-		echo
-		echo -e "${YELLOW}     1) Prep / Normalize episodes.csv For Factory Authority${NC}"
-		echo -e "${YELLOW}     2) Build / Append episodes.csv Manually${NC}"
-		echo -e "${YELLOW}     3) Rebuild episodes.csv From Known Good Filenames${NC}"
-		echo -e "${YELLOW}     4) CSV Authority Rename By SxxExx${NC}"
-		echo -e "${YELLOW}     5) Upgrade Existing *episodes*.csv To Headered Auth Copy${NC}"
-		echo -e "${YELLOW}     6) Repair intro_map.csv / outro_map.csv Filenames Using episodes.csv${NC}"
-		echo
-		echo -e "${YELLOW}     0.) Return${NC}"
-		echo
-		echo -e "${YELLOW}"
-		read -r -p " = = > Select option [1-6 | 0.=return]: ${NC}${GREEN}" csv_choice
-		echo -e "${NC}"
-
-		csv_choice="${csv_choice//[[:space:]]/}"
-
-		if is_exit_token "$csv_choice"; then
-			return 0
-		fi
-
-		case "$csv_choice" in
-			1)
-				csv_auth_prep
-				;;
-			2)
-				run_build_episodes
-				;;
-			3)
-				run_build_episodes_from_good_filenames
-				;;
-			4)
-				subtox_collect_video_targets vids
-				run_subtox_csv_authority_rename "${vids[@]}"
-				;;
-			5)
-				run_episodes_csv_auth_upgrade
-				;;
-			6)
-				repair_intro_map
-				;;
-			*)
-				echo
-				echo -e "${REB} = = > Invalid Selection.${NC}"
-				pause
-				;;
-		esac
-	done
-}
-
-
-# =========================
-# #MARKER: REBUILD EPISODES.CSV FROM KNOWN GOOD FILENAMES
-# =========================
-# PURPOSE:
-# - Future reverse builder:
-#   scan already-correct filenames in current folder
-#   extract SxxExx + title portion
-#   write / rebuild episodes.csv authority rows
-#
-# CURRENT STATUS:
-# - Menu plumbing exists now
-# - Writer / parser logic not implemented yet
-#
-# WHY THIS STUB EXISTS:
-# - So the menu structure reflects the intended workflow honestly
-# - So future-me has a clear landing zone for the real builder
-# =========================
-# =========================
-# #MARKER: REBUILD EPISODES.CSV FROM KNOWN GOOD FILENAMES
-# =========================
-# PURPOSE:
-# - Scan Current Folder For Known-Good Filenames
-# - Extract:
-#     SxxExx
-#     Show Prefix
-#     Detox Title
-#     Raw Title (Spaces Version)
-#     Full Filename (No Extension)
-# - Write Full-Authority episodes.csv
-#
-# OUTPUT FORMAT:
-# episode_code,show_prefix,raw_title,detox_title,full_filename_detox
-#
-# IMPORTANT:
-# - DOES NOT modify files
-# - ONLY builds CSV authority from already-correct filenames
-# - Uses The Full Factory Extension Set, Including LRV
-# =========================
-run_build_episodes_from_good_filenames() {
-	local outfile="episodes.csv"
-	local tmpfile="episodes.tmp"
-	local count=0
-
-	local f stem
-	local EP_CODE prefix rest detox_title raw_title full_name
-
-	# --------------------------------------------------
-	# Supported Video Extensions (Factory Standard)
-	# --------------------------------------------------
-	local -a exts=(lrv mkv mp4 avi mov mpg mpeg ts m4v ogv flv 3gp divx webm xvid webm wmv)
-
-	clear
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}   REBUILD EPISODES.CSV FROM GOOD FILENAMES     ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-
-	if ! ask_yes_no " = = > Scan Current Folder And Rebuild CSV? (y/n or 1/2): "; then
-		return 0
-	fi
-
-	echo
-	echo -e "${CYAN} = = > Scanning Files...${NC}"
-
-	printf 'episode,title,series,full_name\n' > "$tmpfile"
-
-	# ========================================================
-	# CASE-INSENSITIVE EXTENSION MATCH
-	# ========================================================
-	# WHY:
-	# - Factory sees mixed real-world extensions
-	# - LRV especially may appear uppercase
-	# - nocaseglob lets one list cover both .LRV and .lrv
-	# ========================================================
-	shopt -s nullglob nocaseglob
-
-	for ext in "${exts[@]}"; do
-		for f in *."$ext"; do
-			[[ -f "$f" ]] || continue
-
-			stem="${f%.*}"
-
-			# --------------------------------------------------
-			# Extract SxxExx
-			# --------------------------------------------------
-			EP_CODE="$(echo "$stem" | grep -oiP 'S\d{2}E\d{2}' | tr '[:lower:]' '[:upper:]' || true)"
-
-			if [[ -z "$EP_CODE" ]]; then
-				continue
-			fi
-
-			# --------------------------------------------------
-			# Split Around Episode Code
-			# --------------------------------------------------
-			prefix="${stem%%${EP_CODE}*}"
-			prefix="${prefix%_}"
-
-			rest="${stem#*${EP_CODE}_}"
-
-			# --------------------------------------------------
-			# Defensive Skip:
-			# If there is no title segment after SxxExx, do not
-			# write a broken authority row.
-			# --------------------------------------------------
-			[[ -n "$rest" ]] || continue
-
-			# --------------------------------------------------
-			# Title Parts
-			# --------------------------------------------------
-			detox_title="$rest"
-			raw_title="${detox_title//_/ }"
-
-			full_name="$stem"
-
-			# --------------------------------------------------
-			# Write Row
-			# --------------------------------------------------
-			printf '%s,%s,%s,%s\n' \
-				"$EP_CODE" \
-				"$detox_title" \
-				"$prefix" \
-				"$full_name" >> "$tmpfile"
-
-			((count+=1))
-		done
-	done
-
-	shopt -u nullglob nocaseglob
-
-	if [[ $count -eq 0 ]]; then
-		echo
-		echo -e "${REB} = = > No Valid SxxExx Files Found.${NC}"
-		rm -f -- "$tmpfile"
-		pause
-		return 0
-	fi
-
-	# --------------------------------------------------
-	# Sort And Deduplicate
-	# --------------------------------------------------
-	sort -u "$tmpfile" > "$outfile"
-	rm -f -- "$tmpfile"
-
-	echo
-	echo -e "${GR} = = > CSV Rebuild Complete.${NC}"
-	echo -e "${CYAN} = = > Rows Written: ${NC}$count"
-	factory_filename_line "${CYAN} = = > Output File: ${NC}" "$outfile"
-	echo
-
-	pause
-	return 0
-}
-
-
-# ==============================================================================
-# --- FUNCTION: BUILD_EPISODES_CSV (INTERACTIVE TITLE BUILDER) ---
-# ==============================================================================
-run_build_episodes() {
-
-    clear
-    echo -e "${CYAN}================================================${NC}"
-    echo -e "${CYAN}      BUILD EPISODES.CSV (AUTO SxxEyy MODE)     ${NC}"
-    echo -e "${CYAN}================================================${NC}"
-
-    local FILE="episodes.csv"
-
-    # ------------------------------------------------------------------
-    # DETOX FUNCTION SUB-SYSTEM CALL used to be here we moved it higher up
-    # ------------------------------------------------------------------
-
-
-    # ------------------------------------------------------------------
-    # SEASON INPUT
-    # ------------------------------------------------------------------
-    echo -ne "${YELLOW} = = > Enter Season Number (e.g. 1): ${NC}${GREEN}"
-    read -r SEASON
-    echo -e "${NC}"
-
-    [[ -z "$SEASON" ]] && {
-        echo -e "${YE} = = > Canceled.${NC}"
-        return 1
-    }
-
-    printf -v SEASON_PAD "%02d" "$SEASON"
-
-    # ------------------------------------------------------------------
-    # START EPISODE NUMBER
-    # ------------------------------------------------------------------
-    echo -ne "${YELLOW} = = > Starting Episode Number (default 1): ${NC}${GREEN}"
-    read -r EP_NUM
-    echo -e "${NC}"
-
-    EP_NUM=${EP_NUM:-1}
-
-    printf -v EP_PAD "%02d" "$EP_NUM"
-
-    echo
-    echo -e "${YELLOW} = = > Enter Episode Titles One Per Line.${NC}"
-    echo -e "${YELLOW} = = > Press ENTER On Empty Line To Finish.${NC}"
-    echo
-
+    local opt
+    local -a vids=()
     while true; do
-
-
-        echo -e "${YELLOW} Title For S${SEASON_PAD}E${EP_PAD}: ${NC}"
-        read -r TITLE_RAW
-
-        [[ -z "$TITLE_RAW" ]] && break
-
-        TITLE_CLEAN=$(detox_title "$TITLE_RAW")
-
-        EP_CODE="S${SEASON_PAD}E${EP_PAD}"
-
-        echo "${EP_CODE},${TITLE_CLEAN}" >> "$FILE"
-
-        echo -e "${GREEN} = = > Added: ${EP_CODE},${TITLE_CLEAN}${NC}"
-
-        EP_NUM=$((EP_NUM + 1))
-        printf -v EP_PAD "%02d" "$EP_NUM"
-
+        clear
+        echo -e "${CYAN}========== CSV / NAMING AUTHORITY TOOLS ==========${NC}"
+        if [[ -n "$EP_PATH" ]]; then episode_display_path "Last selection" "$EP_PATH"; fi
+        echo -e "${YELLOW}     1) Establish / Repair CSV Naming Authority${NC}"
+        echo -e "${YELLOW}     2) Rename Files Using CSV Authority${NC}"
+        echo -e "${YELLOW}     3) Build / Edit Episode CSV${NC}"
+        echo -e "${YELLOW}     4) Specialized CSV Tools${NC}"
+        echo -e "${YELLOW}     0.) Return${NC}"
+        prompt_menu_choice " = = > Choose [1-4 | 0.=return]: " opt || return 0
+        is_exit_token "$opt" && return 0
+    case "$opt" in
+        1|3) factory_require_tools "Episode CSV" python3 || continue ;;
+        2) factory_require_tools "CSV authority rename" python3 awk sed grep sha256sum || continue ;;
+    esac
+        case "$opt" in
+            1) episode_pick establish || :; pause ;;
+            2) subtox_collect_video_targets vids; run_subtox_csv_authority_rename "${vids[@]}" ;;
+            3) run_build_episodes ;;
+            4) episode_specialized ;;
+            *) echo -e "${RE} = = > Invalid selection.${NC}"; pause ;;
+        esac
     done
+}
 
-    echo
-    echo -e "${CYAN}================================================${NC}"
-    echo -e "${GREEN} = = >   episodes.csv Updated Successfully.    ${NC}"
-    echo -e "${CYAN}================================================${NC}"
+episode_specialized() {
+    local opt
+    local -a vids=()
+    while true; do
+        clear
+        echo -e "${CYAN}========== SPECIALIZED TOOLS ==========${NC}"
+        echo -e "${YELLOW}     1) Recover By Front Number Tags${NC}"
+        echo -e "${YELLOW}     2) Recover By Surviving Filename Tail${NC}"
+        echo -e "${YELLOW}     3) Rebuild CSV From Known Good Filenames${NC}"
+        echo -e "${YELLOW}     4) Repair Intro / Outro Map Filenames${NC}"
+        echo -e "${YELLOW}     5) Export Directory File List${NC}"
+        echo -e "${YELLOW}     6) Export Normalized Authority Copy${NC}"
+        echo -e "${YELLOW}     0.) Return${NC}"
+        prompt_menu_choice " = = > Choose [1-6 | 0.=return]: " opt || return 0
+        is_exit_token "$opt" && return 0
+    case "$opt" in
+        1|2) factory_require_tools "Episode recovery" python3 awk sed grep sha256sum || continue ;;
+        3|4|6) factory_require_tools "CSV rebuild or map repair" python3 || continue ;;
+        5) factory_require_tools "File listing" python3 find sort mktemp || continue ;;
+    esac
+        case "$opt" in
+            1|2) subtox_collect_video_targets vids; episode_recover "$opt" "${vids[@]}"; pause ;;
+            3) episode_write rebuild || :; pause ;;
+            4) episode_write repair || :; pause ;;
+            5) run_recovery_directory_file_list_menu ;;
+            6) episode_write export || :; pause ;;
+            *) echo -e "${RE} = = > Invalid selection.${NC}"; pause ;;
+        esac
+    done
+}
 
-    pause
+episode_recover() {
+    local mode=$1 plan rc
+    local -a plan_rows=()
+    shift
+    if [[ "$mode" == 1 ]]; then
+        echo -e "${YE} = = > Numeric tags (001_, 002-, ...) pair with CSV record order. Counts must match.${NC}"
+    else
+        echo -e "${YE} = = > Match surviving title text. Missing or ambiguous matches block recovery.${NC}"
+    fi
+    episode_select || return 0
+    if [[ "$mode" == 1 ]]; then
+        plan="$(build_recovery_rename_plan "$EP_PATH")" || return 0
+    else
+        plan="$(build_recovery_tail_match_plan "$EP_PATH" "$@")" || return 0
+    fi
+    [[ -n "$plan" ]] || return 0
+    mapfile -t plan_rows <<< "$plan"
+    if preview_and_apply_plan_rows "${plan_rows[@]}"; then
+        echo -e "${GR} = = > Recovery complete.${NC}"
+    else
+        rc=$?
+        if (( rc != 2 )); then echo -e "${RE} = = > Recovery stopped.${NC}"; fi
+    fi
     return 0
 }
-# End Of BUILD_EPISODES_CSV (INTERACTIVE TITLE BUILDER) ---
-# -------------------------------------------------------------------------------------------------------
 
 
 archival_percent_change() {
@@ -17719,7 +18249,7 @@ archival_capture_metadata_sidecar() {
 	sha_file="$ARCHIVE_META_DIR/${stem}.sha256.txt"
 
 	if have_cmd ffprobe; then
-		ffprobe -v quiet -print_format json -show_format -show_streams "$src" > "$meta_json" 2>/dev/null || true
+		ffprobe -v quiet -print_format json -show_format -show_streams -- "$src" > "$meta_json" 2>/dev/null || true
 	fi
 
 	{
@@ -17801,7 +18331,7 @@ archival_make_output_name() {
 	local base stem candidate out
 	local counter=1
 
-	base="$(basename "$src")"
+	base="$(basename -- "$src")"
 	stem="${base%.*}"
 
 	# --------------------------------------------------------
@@ -17816,25 +18346,7 @@ archival_make_output_name() {
 	# --------------------------------------------------------
 	out="${prefix}${stem}.mkv"
 
-	if [[ ! -e "$out" ]]; then
-		printf '%s\n' "$out"
-		return 0
-	fi
-
-	# --------------------------------------------------------
-	# COLLISION FALLBACK (NUMBERED)
-	# --------------------------------------------------------
-	while :; do
-		printf -v suffix "%04d" "$counter"
-		candidate="${prefix}${stem}_${suffix}.mkv"
-
-		if [[ ! -e "$candidate" ]]; then
-			printf '%s\n' "$candidate"
-			return 0
-		fi
-
-		((counter++))
-	done
+    factory_paths archive "$out" "${@:4}"
 }
 
 # ============================================================
@@ -17865,6 +18377,7 @@ archival_make_output_name() {
 archival_collect_targets() {
 	shopt -s nullglob nocaseglob
 	local -a vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
 	shopt -u nullglob nocaseglob
 
 	local f
@@ -17931,7 +18444,7 @@ archival_encode_one_file() {
 	factory_notice_mkv_data_exclusion "$in"
 	case "$level" in
 		1)
-			ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -i "$in" \
+			ffmpeg -nostdin -n -hide_banner -nostats -loglevel error -i "$in" \
 				-map 0 -map '-0:d?' -c:t copy \
 				"${ARRAY_METADATA_ARGS[@]}" \
 				-c:v libx264 -preset slow -crf 21 \
@@ -17940,7 +18453,7 @@ archival_encode_one_file() {
 				"$out"
 			;;
 		2)
-			ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -i "$in" \
+			ffmpeg -nostdin -n -hide_banner -nostats -loglevel error -i "$in" \
 				-map 0 -map '-0:d?' -c:t copy \
 				"${ARRAY_METADATA_ARGS[@]}" \
 				-c:v libx264 -preset medium -crf 25 \
@@ -17949,7 +18462,7 @@ archival_encode_one_file() {
 				"$out"
 			;;
 		3)
-			ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -i "$in" \
+			ffmpeg -nostdin -n -hide_banner -nostats -loglevel error -i "$in" \
 				-map 0 -map '-0:d?' -c:t copy \
 				"${ARRAY_METADATA_ARGS[@]}" \
 				-c:v libx264 -preset medium -crf 29 \
@@ -17958,7 +18471,7 @@ archival_encode_one_file() {
 				"$out"
 			;;
 		4)
-			ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -i "$in" \
+			ffmpeg -nostdin -n -hide_banner -nostats -loglevel error -i "$in" \
 				-map 0 -map '-0:d?' -c:t copy \
 				"${ARRAY_METADATA_ARGS[@]}" \
 				-c:v libx264 -preset slow -crf 32 \
@@ -18001,21 +18514,20 @@ archival_build_tarball() {
 archival_process_one_target() {
 
 	local f="$1"
+    factory_media_input "$f" || return 1
 	local out pair src_from_pair out_from_pair
 	local orig_size new_size
 
 	out="$(archival_make_output_name "$prefix" "$((success_count + fail_count + no_gain_count + 1))" "$f")"
-	if [[ -f "$out" ]] && ! is_valid_video_file "$out"; then
-		rm -f -- "$out"
-	fi
+    factory_require_vacant "$out" || return 1
 
 	echo -e "${CYAN} = = > Archiving:${NC} ${GREEN} $f${NC}"
 	echo -e "${CYAN} = = > Output Name:${NC} ${YELLOW} $out${NC}"
 
-	if run_with_progress "Archival Array: $(basename "$f")" archival_encode_one_file "$level" "$f" "$out"; then
+	if run_with_progress "Archival Array: $(basename -- "$f")" archival_encode_one_file "$level" "$f" "$out"; then
 
-		orig_size=$(stat -c%s "$f")
-		new_size=$(stat -c%s "$out")
+		orig_size=$(stat -c%s -- "$f")
+		new_size=$(stat -c%s -- "$out")
 
 		if (( new_size >= orig_size )); then
 			echo -e "${YELLOW} = = > No Size Gain. Removing Archival Copy:${NC} ${CYAN}$out${NC}"
@@ -18048,13 +18560,13 @@ archival_process_one_target_result() {
 
 	local out tmp_out
 	local orig_size=0 new_size=0 elapsed_seconds=0 start_ts end_ts
+    factory_media_input "$f" || return 1
 
-	out="$(archival_make_output_name "$prefix" "$((success_count + fail_count + no_gain_count + 1))" "$f")"
-	tmp_out="$ARCHIVE_TMPDIR/$(basename "$out")"
+    out="${3:-}"
+    [[ -n $out ]] || out="$(archival_make_output_name "$prefix" 0 "$f")" || return 1
+	tmp_out="$ARCHIVE_TMPDIR/$(basename -- "$out")"
 
-	if [[ -f "$out" ]] && ! is_valid_video_file "$out"; then
-		rm -f -- "$out"
-	fi
+    factory_require_vacant "$out" || return 1
 
 	echo -e "${CYAN} = = > Archiving:${NC} ${GREEN}$f${NC}"
 
@@ -18069,10 +18581,10 @@ archival_process_one_target_result() {
 		elapsed_seconds=$(( end_ts - start_ts ))
 		(( elapsed_seconds < 0 )) && elapsed_seconds=0
 
-		mv -f -- "$tmp_out" "$out"
+        factory_move "$tmp_out" "$out" || return 1
 
-		orig_size="$(stat -c%s "$f" 2>/dev/null || echo 0)"
-		new_size="$(stat -c%s "$out" 2>/dev/null || echo 0)"
+		orig_size="$(stat -c%s -- "$f" 2>/dev/null || echo 0)"
+		new_size="$(stat -c%s -- "$out" 2>/dev/null || echo 0)"
 
 		if (( new_size >= orig_size )); then
 			rm -f -- "$out"
@@ -18223,6 +18735,13 @@ run_archival_array() {
 	echo -e "${CYAN}            ARCHIVAL ENCODE PASS NOW STARTING   ${NC}"
 	echo -e "${CYAN}================================================${NC}"
 	echo
+    # Reserve names before launching workers, including same stems in different containers.
+    local -a archive_reserved=()
+    local archive_dest archive_idx=0
+    for f in "${targets[@]}"; do
+        archive_dest="$(archival_make_output_name "$prefix" 0 "$f" "${archive_reserved[@]}")" || return 1
+        archive_reserved+=("$archive_dest")
+    done
 
 	ARCHIVE_TMPDIR="$(mktemp -d)"
 
@@ -18233,8 +18752,9 @@ run_archival_array() {
 
 	local -A archive_workers=()
 	for f in "${targets[@]}"; do
-		archival_process_one_target_result "$f" "$result_file" </dev/null &
+		archival_process_one_target_result "$f" "$result_file" "${archive_reserved[archive_idx]}" </dev/null &
         archive_workers[$!]="$f"
+        ((archive_idx+=1))
         while (( ${#archive_workers[@]} >= max_jobs )); do
             for pid in "${!archive_workers[@]}"; do
                 if kill -0 "$pid" 2>/dev/null; then continue; fi
@@ -18274,7 +18794,7 @@ run_archival_array() {
 		esac
 	done < "$result_file"
 
-	rm -f "$result_file"
+	rm -f -- "$result_file"
 
 			batch_saved_bytes=$(( batch_source_total_bytes - batch_kept_total_bytes ))
 			batch_delta_percent="$(archival_percent_change "$batch_source_total_bytes" "$batch_kept_total_bytes")"
@@ -18469,12 +18989,14 @@ finalize_strip_prefix_group() {
 
 		target="$clean"
 
-		if [[ -e "$target" || -n "${seen_targets[$target]:-}" ]]; then
+        local target_key
+        target_key="$(factory_paths key "$target")" || return 1
+        if factory_occupied "$target" "$f" || [[ -n "${seen_targets[$target_key]:-}" ]]; then
 			collisions+=("$f -> $target")
 			continue
 		fi
 
-		seen_targets["$target"]=1
+		seen_targets["$target_key"]=1
 		plan_from+=("$f")
 		plan_to+=("$target")
 	done
@@ -18495,6 +19017,8 @@ finalize_strip_prefix_group() {
 		echo -e "${GR} = = > Safe Renames:${NC}"
 		local -a display_rows=()
 		factory_transform_rows display_rows plan_from plan_to plain
+    local -a reservations=()
+    factory_preview_checks display_rows plan_from plan_to reservations
 		printf '%s\n' "${display_rows[@]}"
 		echo
 	fi
@@ -18524,13 +19048,8 @@ finalize_strip_prefix_group() {
 
 	factory_transform_rows display_rows plan_from plan_to plain ' = = > [RENAMED]'
 	for i in "${!plan_from[@]}"; do
-		if [[ -e "${plan_to[$i]}" ]]; then
-			echo -e "${REB} = = > [SKIP EXISTS]${NC} ${YELLOW}${plan_to[$i]}${NC}"
-			continue
-		fi
-
-		mv -- "${plan_from[$i]}" "${plan_to[$i]}"
-		printf '%s\n' "${display_rows[i]}"
+        factory_apply_pair "${plan_from[i]}" "${plan_to[i]}" "${reservations[i]:-}" || { continue; }
+        printf '%s\n' "${display_rows[i]}"
 	done
 
 	echo
@@ -18620,7 +19139,7 @@ factory_detect_archive_show_name() {
 	local guess=""
 
 	# Prefer current folder name for now. Later this can inspect CSV series column.
-	guess="$(basename "$PWD")"
+	guess="$(basename -- "$PWD")"
 	guess="$(factory_slugify_name "$guess")"
 
 	printf '%s\n' "$guess"
@@ -18662,7 +19181,7 @@ factory_review_loose_archive_files() {
 	(( ${#_loose_ref[@]} == 0 )) && return 0
 
 	echo
-	echo -e "${CYAN} = = > Loose Files Detected:${NC}"
+	echo -e "${CYAN} = = > Loose Files Detected${3:+ In $3}:${NC}"
 	local loose_file
 	for loose_file in "${_loose_ref[@]}"; do factory_filename_line "  " "$loose_file"; done
 	echo
@@ -18703,11 +19222,11 @@ factory_detect_show_season_slug() {
 		| sed -nE 's/.*(S[0-9]{2})E[0-9]{2}.*/\1/p' \
 		| head -n 1)"
 
-	show="$(basename "$FACTORY_WORKDIR")"
+	show="$(basename -- "$FACTORY_WORKDIR")"
 
 	# If folder itself is just S07 / Season_07 style, use parent as show.
 	if [[ "$show" =~ ^(S[0-9]{2}|Season[_ -]?[0-9]{1,2}|.*_S[0-9]{2})$ ]]; then
-		show="$(basename "$(dirname "$FACTORY_WORKDIR")")"
+		show="$(basename -- "$(dirname -- "$FACTORY_WORKDIR")")"
 	fi
 
 	show="$(factory_safe_slug "$show")"
@@ -18720,7 +19239,7 @@ factory_source_sxxexx() {
 	local src="${1:-}"
 	local base
 
-	base="$(basename "$src")"
+	base="$(basename -- "$src")"
 
 	if [[ "$base" =~ (S[0-9]{2}E[0-9]{2}(-E[0-9]{2})?) ]]; then
 		printf '%s\n' "${BASH_REMATCH[1]}"
@@ -18735,7 +19254,7 @@ factory_template_title_from_source() {
 	local src="$2"
 	local show_slug sxxexx
 
-	show_slug="$(factory_safe_slug "$(basename "$(dirname "$FACTORY_WORKDIR")")")"
+	show_slug="$(factory_safe_slug "$(basename -- "$(dirname -- "$FACTORY_WORKDIR")")")"
 	sxxexx="$(factory_source_sxxexx "$src")"
 
 	case "$kind" in
@@ -18752,7 +19271,7 @@ factory_set_mkv_title_if_possible() {
 	[[ -f "$file" ]] || return 0
 
 	if command -v mkvpropedit >/dev/null 2>&1; then
-		mkvpropedit "$file" --edit info --set "title=$title" >/dev/null 2>&1 || {
+		factory_mkvpropedit "$file" --edit info --set "title=$title" >/dev/null 2>&1 || {
 			echo -e "${YE} = = > Template Title Write Failed:${NC} ${YELLOW}$(factory_display_path "$file")${NC}"
 			return 0
 		}
@@ -18800,8 +19319,8 @@ run_csv_template_archive() {
 	archive_root="${FACTORY_TEMPLATE_ARCHIVE_ROOT:-template_archive}"
 	archive_dir="$archive_root/$show_name/$(date +%Y%m%d_%H%M%S)"
 
-	mkdir -p "$archive_dir" || {
-		echo -e "${RED} = = > Failed To Create Archive Folder:${NC} $archive_dir"
+	mkdir -p -- "$archive_dir" || {
+		echo -e "${RED} = = > Failed To Create Archive Folder:${NC} ${BW}$archive_dir${NC}"
 		return 1
 	}
 
@@ -18818,8 +19337,8 @@ run_csv_template_archive() {
 		launcher.conf
 		factory_session.conf
 		.factory_session.conf
-		*.episodes.csv
-		*_episodes.csv
+        *episodes*.csv
+        *episodes*.tsv
 	)
 
 	loose_files=(
@@ -18848,19 +19367,35 @@ run_csv_template_archive() {
 		done < <(factory_collect_map_templates "${OUTRO_MAP:-outro_map.csv}")
 	fi
 
-	# Remove missing known files.
-	local -a clean_archive_files=()
-	local f
-	for f in "${archive_files[@]}" "${map_templates[@]}"; do
-		[[ -e "$f" ]] || continue
-		clean_archive_files+=("$f")
+	# Deduplicate complete paths across the asset list and both optional lists.
+	local -a clean_archive_files=() work_loose=() repo_loose=()
+	local -A seen=()
+	local f key group
+	for group in known working repository; do
+		local -a candidates=()
+		case "$group" in
+			known) candidates=("${archive_files[@]}" "${map_templates[@]}") ;;
+			working) candidates=("${loose_files[@]}") ;;
+			repository)
+				[[ -d "$INTRO_TEMPLATE_DIR" && ! "$INTRO_TEMPLATE_DIR" -ef . ]] || continue
+				mapfile -d '' -t candidates < <(find -H "$INTRO_TEMPLATE_DIR" -maxdepth 1 -type f -print0 | sort -z)
+				;;
+		esac
+		for f in "${candidates[@]}"; do
+			[[ -f "$f" ]] || continue
+			[[ $group == known || ! -L "$f" ]] || continue
+			key="$(realpath -ms -- "$f")" || return 1
+			[[ -z "${seen[$key]:-}" ]] || continue
+			seen[$key]=1
+			case "$group" in
+				known) clean_archive_files+=("$f") ;;
+				working) work_loose+=("$f") ;;
+				repository) repo_loose+=("$f") ;;
+			esac
+		done
 	done
-
-	# Remove duplicates.
-	mapfile -t clean_archive_files < <(printf '%s\n' "${clean_archive_files[@]}" | awk 'NF && !seen[$0]++')
-	mapfile -t loose_files < <(printf '%s\n' "${loose_files[@]}" | awk 'NF && !seen[$0]++')
-
-	factory_review_loose_archive_files loose_files chosen_loose
+	factory_review_loose_archive_files work_loose chosen_loose "Working Folder"
+	factory_review_loose_archive_files repo_loose chosen_loose "Intro Template Folder"
 
 	echo
 	echo -e "${CYAN} = = > Archive Destination:${NC}"
@@ -18868,7 +19403,7 @@ run_csv_template_archive() {
 	echo
 	echo -e "${CYAN} = = > Known Factory Assets:${NC}"
 	local asset
-	for asset in "${clean_archive_files[@]}"; do factory_filename_line "  " "$asset"; done
+	for asset in "${clean_archive_files[@]}"; do factory_filename_line "  " "$(factory_context_path "$asset")"; done
 	echo
 	if (( ${#chosen_loose[@]} > 0 )); then
 		echo -e "${CYAN} = = > Loose Files Included:${NC}"
@@ -18889,8 +19424,18 @@ run_csv_template_archive() {
 		printf '  %s\n' "${chosen_loose[@]}"
 	} > "$manifest"
 
-	if tar -czf "$tarname" --transform="$(factory_template_tar_transform)" "${clean_archive_files[@]}" "${chosen_loose[@]}" "$manifest"; then
-		echo -e "${GREEN} = = > Archive Created:${NC} $tarname"
+	# Keep working names relative and supply absolute references relative to /.
+	local -a relative=() absolute=()
+	for f in "${clean_archive_files[@]}" "${chosen_loose[@]}" "$manifest"; do
+		case "$f" in
+			/*) absolute+=("${f#/}") ;;
+			-*) relative+=("./$f") ;;
+			*) relative+=("$f") ;;
+		esac
+	done
+	if tar -czf "$tarname" --no-recursion --hard-dereference --transform="$(factory_template_tar_transform)" \
+		"${relative[@]}" -C / -- "${absolute[@]}" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done); then
+		echo -e "${GREEN} = = > Archive Created:${NC} ${BW}$tarname${NC}"
 		return 0
 	else
 		echo -e "${RED} = = > Archive Failed.${NC}"
@@ -18979,7 +19524,7 @@ run_finalize_menu() {
 		local t
 		for t in "${temp_targets[@]}"; do
 			[[ -e "$t" ]] || continue
-            [[ "${t,,}" == custom_cut_removed_* ]] && continue
+            case "${t,,}" in custom_cut_removed_*|*episodes*.bak|*episodes*.tmp|*.csv.bak|*.tsv.bak) continue ;; esac
 			printf '%s\n' "$t"
 		done
 	}
@@ -19005,15 +19550,15 @@ run_finalize_menu() {
 	cleanup_collect_detection_targets() {
 		shopt -s nullglob nocaseglob
 		local -a targets=(
-			"$INTRO_MAP"
-			*.csv
-			*.tsv
+            intro_map.csv
+            outro_map.csv
 		)
 		shopt -u nullglob nocaseglob
 
 		local t
 		for t in "${targets[@]}"; do
-			[[ -e "$t" ]] || continue
+            [[ -f "$t" && ! -L "$t" ]] || continue
+            [[ "${t,,}" == intro_map.csv || "${t,,}" == outro_map.csv ]] || continue
 			printf '%s\n' "$t"
 		done
 	}
@@ -19032,26 +19577,26 @@ run_finalize_menu() {
 
 			if [[ -d "$target" ]]; then
 				if rm -rf -- "$target"; then
-					echo -e "${GR} = = > [REMOVED]${NC} $target"
+					echo -e "${GR} = = > [REMOVED]${NC} ${YELLOW}$target${NC}"
 					((removed+=1)) || :
 				else
-					echo -e "${REB} = = > [FAILED]${NC} $target"
+					echo -e "${REB} = = > [FAILED]${NC} ${YELLOW}$target${NC}"
 					((failed+=1)) || :
 				fi
 			else
 				if rm -f -- "$target"; then
-					echo -e "${GR} = = > [REMOVED]${NC} $target"
+					echo -e "${GR} = = > [REMOVED]${NC} ${YELLOW}$target${NC}"
 					((removed+=1)) || :
 				else
-					echo -e "${REB} = = > [FAILED]${NC} $target"
+					echo -e "${REB} = = > [FAILED]${NC} ${YELLOW}$target${NC}"
 					((failed+=1)) || :
 				fi
 			fi
 		done
 
 		echo
-		echo -e "${RE} = = > Removed:${NC} $removed"
-		echo -e "${REB} = = > Failed:${NC} $failed"
+		echo -e "${RE} = = > Removed:${NC} ${GR}$removed${NC}"
+		echo -e "${REB} = = > Failed:${NC} ${RE}$failed${NC}"
 		echo
 	}
 
@@ -19166,22 +19711,22 @@ cleanup_execute_OEM_finalize_choice() {
 
 	case "${OEM_FINALIZE_CHOICE:-leave}" in
 		archive)
-			echo -e "${YELLOW} = = > Executing OEM Choice: Archive OEM Material${NC}"
+			echo -e "${CYAN} = = > Executing OEM Choice:${NC} ${YELLOW}Archive OEM Material${NC}"
 			echo
 			cleanup_archive_OEM_material
 			;;
 		leave)
-			echo -e "${YELLOW} = = > Executing OEM Choice: Leave OEM Material Alone${NC}"
+			echo -e "${CYAN} = = > Executing OEM Choice:${NC} ${YELLOW}Leave OEM Material Alone${NC}"
 			echo
 			;;
 		dump)
-			echo -e "${YELLOW} = = > Executing OEM Choice: Delete OEM Contents, Then Mark Folder Finished${NC}"
+			echo -e "${CYAN} = = > Executing OEM Choice:${NC} ${YELLOW}Delete OEM Contents, Then Mark Folder Finished${NC}"
 			echo
 			cleanup_delete_OEM_contents
 			cleanup_mark_OEM_folder_finished
 			;;
 		mark)
-			echo -e "${YELLOW} = = > Executing OEM Choice: Mark OEM Folder Finished, But Keep Contents${NC}"
+			echo -e "${CYAN} = = > Executing OEM Choice:${NC} ${YELLOW}Mark OEM Folder Finished, But Keep Contents${NC}"
 			echo
 			cleanup_mark_OEM_folder_finished
 			;;
@@ -19201,21 +19746,21 @@ cleanup_execute_OEM_finalize_choice() {
 cleanup_detection_maps() {
 		clear
 		echo -e "${CYAN}================================================${NC}"
-		echo -e "${CYAN}       CLEANUP :: DETECTION MAP / CSV FILES     ${NC}"
+		echo -e "${CYAN}       CLEANUP :: TIMING MAP FILES     ${NC}"
 		echo -e "${CYAN}================================================${NC}"
 		echo
 
 		local -a targets=()
 		mapfile -t targets < <(cleanup_collect_detection_targets)
 
-		cleanup_print_targets "Detection / CSV Targets Queued" "${targets[@]}"
+		cleanup_print_targets "Timing Map Targets Queued" "${targets[@]}"
 
 		if ((${#targets[@]}==0)); then
 			pause
 			return 0
 		fi
 
-	echo -e "${YELLOW} = = > Remove Detection-Map / CSV Style Artifacts? (y/n | 1/2 | 0.=cancel): ${NC}"
+	echo -e "${YELLOW} = = > Remove Intro / Outro Timing Maps? (y/n | 1/2 | 0.=cancel): ${NC}"
 	read -r reply
 	reply="${reply//[[:space:]]/}"
 
@@ -19230,11 +19775,11 @@ cleanup_detection_maps() {
 			cleanup_remove_targets "${targets[@]}"
 			;;
 		n|no|2|"")
-			echo -e "${YELLOW} = = > Detection / CSV Cleanup Cancelled.${NC}"
+			echo -e "${YELLOW} = = > Timing Map Cleanup Cancelled.${NC}"
 			echo
 			;;
 		*)
-			echo -e "${YELLOW} = = > Detection / CSV Cleanup Cancelled.${NC}"
+			echo -e "${YELLOW} = = > Timing Map Cleanup Cancelled.${NC}"
 			echo
 			;;
 	esac
@@ -19252,7 +19797,7 @@ cleanup_detection_maps() {
 		echo " = = > This safe cleanup pass removes:"
 		echo " = = >  - obvious temp / junk files"
 		echo " = = >  - template artifacts"
-		echo " = = >  - detection maps / CSV files"
+		echo " = = >  - intro / outro timing maps"
 		echo
 		echo " = = > It does NOT remove:"
 		echo " = = >  - OEM backup material"
@@ -19334,14 +19879,14 @@ cleanup_final_name_from_finished() {
 			return 0
 		fi
 
-		if [[ -e "./$target" ]]; then
-			echo -e "${YELLOW} = = > OEM Finished Folder Name Already Exists:${NC} $target"
+		if factory_occupied "./$target"; then
+			echo -e "${YELLOW} = = > OEM Finished Folder Name Already Exists:${NC} ${BW}$target${NC}"
 			echo -e "${YELLOW} = = > Leaving ./OEM Name Unchanged To Avoid Collision.${NC}"
 			echo
 			return 0
 		fi
 
-		if mv -- "./OEM" "./$target"; then
+		if factory_move "./OEM" "./$target"; then
 			echo -e "${GR} = = > OEM Folder Marked Finished As:${NC}${ORANGE} $target${NC}"
 		else
 			echo -e "${REB} = = > Failed To Rename OEM Folder To:${NC}${ORANGE} $target${NC}"
@@ -19406,7 +19951,11 @@ cleanup_verify_OEM_parity_for_finished_targets() {
 		return 1
 	fi
 
-	echo -e "${CYAN} = = > OEM Folder Present:${NC} $([[ -d ./OEM ]] && echo YES || echo NO)"
+	if [[ -d ./OEM ]]; then
+		echo -e "${CYAN} = = > OEM Folder Present:${NC} ${GR}YES${NC}"
+	else
+		echo -e "${CYAN} = = > OEM Folder Present:${NC} ${RE}NO${NC}"
+	fi
 	echo
 
 	for finished_file in "${finished_targets[@]}"; do
@@ -19420,7 +19969,7 @@ cleanup_verify_OEM_parity_for_finished_targets() {
 		legacy_code=""
 
 		factory_filename_line "${CYAN} = = > SMC Target:${NC} " "$finished_file"
-		echo -e "${CYAN} = = > Expected OEM Stem:${NC} ./OEM/**/OEM_${stem}.*"
+		echo -e "${CYAN} = = > Expected OEM Stem:${NC} ${YELLOW}./OEM/**/OEM_${stem}.*${NC}"
 
 		# ---------------------------------------------------------
 		# PASS 1: Exact Modern Stem Match Anywhere Under OEM
@@ -19468,7 +20017,7 @@ cleanup_verify_OEM_parity_for_finished_targets() {
 		fi
 
 		if [[ -n "$matched_OEM" ]]; then
-			echo -e "${GREEN} = = > OEM Match Found:${NC} $matched_OEM"
+			echo -e "${GREEN} = = > OEM Match Found:${NC} ${GREEN}$matched_OEM${NC}"
 		else
 			echo -e "${REB} = = > OEM Match Missing.${NC}"
 			missing_OEM+=("./OEM/**/OEM_${stem}.*")
@@ -19477,8 +20026,10 @@ cleanup_verify_OEM_parity_for_finished_targets() {
 		echo
 	done
 
-	echo -e "${CYAN} = = > Finished SMC Targets:${NC} ${#finished_targets[@]}"
-	echo -e "${CYAN} = = > Missing OEM Counterparts:${NC} ${#missing_OEM[@]}"
+	echo -e "${CYAN} = = > Finished SMC Targets:${NC} ${YELLOW}${#finished_targets[@]}${NC}"
+	local missing_color="$GR"
+	(( ${#missing_OEM[@]} == 0 )) || missing_color="$YE"
+	echo -e "${CYAN} = = > Missing OEM Counterparts:${NC} ${missing_color}${#missing_OEM[@]}${NC}"
 	echo
 
 	if (( ${#missing_OEM[@]} == 0 )); then
@@ -19538,7 +20089,7 @@ cleanup_archive_OEM_folder() {
 	stamp="$(date +%Y%m%d_%H%M%S)"
 	tar_name="OEM_archive_${stamp}.tar.gz"
 
-	echo -e "${CYAN} = = > Creating OEM Archive:${NC} $tar_name"
+	echo -e "${CYAN} = = > Creating OEM Archive:${NC} ${BW}$tar_name${NC}"
 
 	# ========================================================
 	# LONG-RUN OPERATION
@@ -19550,9 +20101,9 @@ cleanup_archive_OEM_folder() {
 			"${csv_files[@]}" \
 			"${map_templates[@]}"; then
 
-		echo -e "${GR} = = > OEM Archive Created:${NC} $tar_name"
+		echo -e "${GR} = = > OEM Archive Created:${NC} ${BW}$tar_name${NC}"
 	else
-		echo -e "${REB} = = > OEM Archive FAILED:${NC} $tar_name"
+		echo -e "${REB} = = > OEM Archive FAILED:${NC} ${BW}$tar_name${NC}"
 	fi
 
 	echo
@@ -19622,19 +20173,19 @@ cleanup_handle_OEM_material() {
 	case "$reply" in
 		1)
 			OEM_FINALIZE_CHOICE="archive"
-			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} Archive OEM Material"
+			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} ${YELLOW}Archive OEM Material${NC}"
 			;;
 		2)
 			OEM_FINALIZE_CHOICE="leave"
-			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} Leave OEM Material Alone"
+			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} ${YELLOW}Leave OEM Material Alone${NC}"
 			;;
 		3)
 			OEM_FINALIZE_CHOICE="dump"
-			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} Delete OEM Contents, Then Mark Folder Finished"
+			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} ${YELLOW}Delete OEM Contents, Then Mark Folder Finished${NC}"
 			;;
 		4)
 			OEM_FINALIZE_CHOICE="mark"
-			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} Mark OEM Folder Finished, But Keep Contents"
+			echo -e "${GREEN} = = > OEM Finalize Choice Saved:${NC} ${YELLOW}Mark OEM Folder Finished, But Keep Contents${NC}"
 			;;
 		*)
 			echo -e "${RE} = = > Invalid OEM Finalize Choice.${NC}"
@@ -19700,8 +20251,8 @@ cleanup_handle_OEM_material() {
 		done
 
 		echo
-		echo -e "${CYAN} = = > Originals Deleted:${NC} $removed"
-		echo -e "${CYAN} = = > Delete Failures:${NC} $failed"
+		echo -e "${CYAN} = = > Originals Deleted:${NC} ${GR}$removed${NC}"
+		echo -e "${CYAN} = = > Delete Failures:${NC} ${RE}$failed${NC}"
 		echo
 
 		if (( failed > 0 )); then
@@ -19738,6 +20289,8 @@ cleanup_handle_OEM_material() {
 			promotion_names+=("$final_name")
 		done
 		factory_transform_rows display_rows finished_targets promotion_names plain
+    local -a reservations=()
+    factory_preview_checks display_rows finished_targets promotion_names reservations
 		printf '%s\n' "${display_rows[@]}"
 		echo
 
@@ -19752,13 +20305,13 @@ cleanup_handle_OEM_material() {
 				continue
 			fi
 
-			if [[ -e "$final_name" ]]; then
+        if [[ ${reservations[display_index]:-} != READY ]]; then
 				echo -e "${REB} = = > [NAME COLLISION] $final_name${NC}"
 				((failed+=1)) || :
 				continue
 			fi
 
-			if mv -- "$s" "$final_name"; then
+			if factory_move "$s" "$final_name"; then
 				printf '%s\n' "${display_rows[display_index]}"
 				((renamed+=1)) || :
 			else
@@ -19806,11 +20359,11 @@ cleanup_finalize_finished_replacements() {
 	unset _tmp_finished_check
 
 	echo
-	echo -e "${CYAN}     = = > Rename Mode For Finished SMC_ Outputs:${NC}"
+	echo -e "${CYAN} = = > Rename Mode For Finished SMC_ Outputs:${NC}"
 	echo -e "${YELLOW}      1) Remove SMC_ Prefix Entirely${NC}"
-	echo -e "${YELLOW}      2) Replace SMC_ With My Custom Prefix"
+	echo -e "${YELLOW}      2) Replace SMC_ With My Custom Prefix${NC}"
 	echo
-	read -r -p "     Choice: ${NC}${GREEN}" reply
+	read -r -p "${YELLOW}     Choice: ${NC}${GREEN}" reply
 	echo -e "${NC}"
 	echo
 
@@ -19828,7 +20381,7 @@ cleanup_finalize_finished_replacements() {
 			custom_prefix=""
 			;;
 		2)
-			read -r -p " = = > Enter Custom Replacement Prefix (example: FINAL_): " custom_prefix
+			read -r -p "${YELLOW} = = > Enter Custom Replacement Prefix (example: FINAL_): ${NC}" custom_prefix
 			echo
 			;;
 		*)
@@ -19922,7 +20475,7 @@ cleanup_finalize_finished_replacements() {
 		echo "     2) Archive CSV + Referenced Templates Only"
 		echo "     3) Remove Working Template Artifacts (Local Paths Only)"
 		echo "     4) Strip Workflow Prefixes by Group"
-		echo "     5) Remove Detection Map / CSV Artifacts"
+		echo "     5) Remove Timing Map Artifacts"
 		echo "     6) Remove Temp / Junk Files"
 		echo "     7) Safe Cleanup Pass"
 		echo "     8) Finalize Finished SMC Replacements"
@@ -20466,6 +21019,7 @@ inspect_run_keyframe_probe() {
 
 	shopt -s nullglob nocaseglob
 	local -a probe_files=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media probe_files
 	shopt -u nullglob nocaseglob
 
 	if ((${#probe_files[@]}==0)); then
@@ -20487,7 +21041,7 @@ inspect_run_keyframe_probe() {
 	factory_filename_line "${GREEN} = = > Selected:${NC} " "$probe_target"
 
 	echo
-	if run_with_progress "Probing keyframe cut-friendliness: $(basename "$probe_target")" \
+	if run_with_progress "Probing keyframe cut-friendliness: $(basename -- "$probe_target")" \
 		probe_keyframe_suitability "$probe_target"; then
 		:
 	else
@@ -20532,6 +21086,9 @@ run_inspect() {
     	    return 0
         fi
 
+    case "$inspect_choice" in
+        1|2|3) factory_require_tools "Folder inspection" awk sed grep || continue ;;
+    esac
         case "$inspect_choice" in
             1)
                 inspect_show_folder_snapshot
@@ -20679,6 +21236,17 @@ prepare_show_candidates() {
 	pause
 }
 
+factory_copy_oem_once() {
+    local staging status=1
+    staging="$(mktemp -d -- OEM/.copy.XXXXXXXX)" || return 1
+    if cp -aT -- "$1" "$staging/product" && factory_move "$staging/product" "$2" && [[ ! -e "$staging/product" && ! -L "$staging/product" ]]; then
+        status=0
+    fi
+    rm -f -- "$staging/product"
+    rmdir -- "$staging"
+    return "$status"
+}
+
 prepare_make_OEM_backups() {
     # =========================
     # #MARKER: OEM BACKUP PREP
@@ -20713,6 +21281,7 @@ prepare_make_OEM_backups() {
     local f backup made_count skip_count fail_count
 
     mapfile -t targets < <(prepare_collect_source_candidates)
+    factory_filter_media targets
 
     if ((${#targets[@]}==0)); then
         echo -e "${YELLOW} = = > No Eligible Source-Style Video Files Found.${NC}"
@@ -20760,9 +21329,9 @@ prepare_make_OEM_backups() {
     factory_transform_rows display_rows targets backup_names plain ' = = > [OK]'
     for f in "${targets[@]}"; do
         display_index=$((display_index+1))
-        backup="OEM/OEM_$(basename "$f")"
+        backup="OEM/OEM_$(basename -- "$f")"
 
-        if [[ -e "$backup" ]]; then
+        if factory_occupied "$backup"; then
             echo -e "${YE} = = > [SKIP]${NC} ${CYAN}$backup${NC} ${YELLOW}Already Exists${NC}"
             ((skip_count+=1)) || :
             continue
@@ -20770,7 +21339,7 @@ prepare_make_OEM_backups() {
 
         # cp -a preserves timestamps/mode where possible and avoids altering
         # the original source content.
-        if run_with_progress "OEM Backup Copy: $(basename "$f")" cp -a -- "$f" "$backup"; then
+        if run_with_progress "OEM Backup Copy: $(basename -- "$f")" factory_copy_oem_once "$f" "$backup"; then
             printf '%s\n' "${display_rows[display_index]}"
             ((made_count+=1)) || :
         else
@@ -20949,6 +21518,9 @@ run_prepare_sources() {
     	    return 0
         fi
 
+    case "$prep_choice" in
+        3|5|6) factory_require_tools "Media preparation" python3 awk sed grep ffmpeg ffprobe || continue ;;
+    esac
         case "$prep_choice" in
             1)
                 prepare_show_candidates
@@ -21074,6 +21646,8 @@ preen_preview_and_apply() {
 
 	local -a display_rows=()
 	factory_transform_rows display_rows old_ref new_ref number
+    local -a reservations=()
+    factory_preview_checks display_rows old_ref new_ref reservations
 	printf '%s\n' "${display_rows[@]}"
 
 	echo
@@ -21088,13 +21662,8 @@ preen_preview_and_apply() {
 
 	factory_transform_rows display_rows old_ref new_ref plain ' = = > [RENAMED]'
 	for i in "${!old_ref[@]}"; do
-		if [[ -e "${new_ref[$i]}" ]]; then
-			echo -e "${RE} = = > [SKIP EXISTS]${NC} ${YELLOW}${new_ref[$i]}${NC}"
-			continue
-		fi
-
-		mv -- "${old_ref[$i]}" "${new_ref[$i]}"
-		printf '%s\n' "${display_rows[i]}"
+        factory_apply_pair "${old_ref[i]}" "${new_ref[i]}" "${reservations[i]:-}" || { continue; }
+        printf '%s\n' "${display_rows[i]}"
 		((changed+=1)) || :
 	done
 
@@ -21265,7 +21834,8 @@ run_line_preen() {
 	fi
 
 	backup_file="${file}.preen.bak"
-	cp -f -- "$file" "$backup_file"
+    backup_file="$(next_available_output_path "$backup_file")" || return 1
+	cp -p -- "$file" "$backup_file" || return 1
 
 	out_file="$file"
 	: > "$out_file"
@@ -21655,15 +22225,21 @@ run_title_subtitle_menu() {
         echo -e "${YELLOW}     1) Rename / Detox File Tools${NC}"
         echo -e "${YELLOW}     2) Subtitlez Operations${NC}"
         echo -e "${YELLOW}     3) Preen Filename Adjustments / SxxExx Injector${NC}"
+        echo -e "${YELLOW}     4) CSV / Naming Authority Tools${NC}"
         echo
         echo -e "${YELLOW}     0.) Return${NC}"
         echo
-        prompt_menu_choice " = = > Choose [1-3 | 0.=return]: " ts_choice
+        prompt_menu_choice " = = > Choose [1-4 | 0.=return]: " ts_choice
         if is_exit_token "$ts_choice"; then return 0; fi
+    case "$ts_choice" in
+        2) factory_require_tools "Subtitle operations" python3 awk sed grep ffmpeg ffprobe || continue ;;
+        3) factory_require_tools "Preen" python3 awk sed grep || continue ;;
+    esac
         case "$ts_choice" in
             1) run_subtox_rename_menu ;;
             2) run_subtitlez_menu ;;
             3) run_preen ;;
+            4) run_subtox_csv_menu ;;
             *) echo -e "${REB} = = > Invalid Selection.${NC}"; pause ;;
         esac
     done
@@ -21805,6 +22381,7 @@ run_subtox_pack() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.lrv *.mkv *.mp4 *.avi *.mov *.mpg *.mpeg *.ts *.m4v *.ogv *.flv *.3gp *.divx *.webm *.xvid *.wmv)
+    factory_filter_media vids
 	shopt -u nocaseglob
 
 	if (( ${#vids[@]} == 0 )); then
@@ -21845,7 +22422,7 @@ run_subtox_pack() {
 			run_subtox_sync
 			return 0
 			;;
-		0|0.|q|Q)
+		0.|q|Q)
 			return 0
 			;;
 		*)
@@ -21927,7 +22504,7 @@ run_subtox_pack() {
 				fi
 
 				subs=("${available_subs[select_sub-1]}")
-				out="$(build_stage_output_name 'SUBPACKED' "$vid")"
+				out="$(build_stage_output_name 'SUBPACKED' "$vid")" || { pause; return 0; }
 				out="${out%.*}.mkv"
 				echo
 				echo -e "${CYAN}============================================================${NC}"
@@ -21947,22 +22524,22 @@ run_subtox_pack() {
 				case "$choice" in
 					1) break ;;
 					2) continue ;;
-					0|0.|q) return 0 ;;
+					0.|q) return 0 ;;
 					*) echo -e "${YE} = = > Invalid Selection.${NC}" ;;
 				esac
 			done
 		fi
 
-		out="$(build_stage_output_name 'SUBPACKED' "$vid")"
+		out="$(build_stage_output_name 'SUBPACKED' "$vid")" || { pause; return 0; }
 		out="${out%.*}.mkv"
-		if [[ -e "$out" ]]; then
+		if factory_occupied "$out"; then
 			echo -e "${YE} = = > Output Already Exists. Skipping To Avoid Overwrite:${NC} ${YELLOW}$out${NC}"
 			continue
 		fi
 
 		# With -map 0 the original subtitle streams precede appended ones.
 		# These indices are *subtitle* stream indices, not absolute streams.
-		existing_sub_count="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$vid" 2>/dev/null | awk 'NF{n++} END{print n+0}')" || existing_sub_count=0
+		existing_sub_count="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 -- "$vid" 2>/dev/null | awk 'NF{n++} END{print n+0}')" || existing_sub_count=0
 		cmd=(ffmpeg -hide_banner -loglevel error -nostdin -n -i "$vid")
 		for s in "${subs[@]}"; do
 			echo -e "${CYAN}     +${NC} ${GREEN}$s${NC}"
@@ -21972,7 +22549,7 @@ run_subtox_pack() {
 		cmd+=(-map 0 -map '-0:d?')
 
 		for ((i=0; i<${#subs[@]}; i++)); do
-			SUB_NAME="$(basename "${subs[i]%.*}")"
+			SUB_NAME="$(basename -- "${subs[i]%.*}")"
 			ext="${subs[i]##*.}"
 			ext="${ext,,}"
 			new_sub_index=$((existing_sub_count + i))
@@ -22067,6 +22644,7 @@ run_subtox_sync() {
     # Work only on local MKVs. Numbered selection avoids typing filenames.
     shopt -s nullglob nocaseglob
     mkvs=(*.mkv)
+    factory_filter_media mkvs
     shopt -u nocaseglob
 
     if (( ${#mkvs[@]} == 0 )); then
@@ -22201,13 +22779,13 @@ except (ValueError, TypeError, KeyError) as exc:
         case "$approval" in
             1) break ;;
             2) continue ;;
-            0|0.|q|Q) return 0 ;;
+            0.|q|Q) return 0 ;;
             *) echo -e "${YE} = = > Invalid Selection.${NC}" ;;
         esac
     done
 
     # Never let mkvmerge replace a prior result, including failed runs.
-    if [[ -e "$out" || -L "$out" ]]; then
+    if factory_occupied "$out"; then
         echo -e "${YE} = = > Output Already Exists. No Overwrite:${NC} ${YELLOW}$out${NC}"
         pause
         return 0
@@ -22313,6 +22891,7 @@ run_subtox_extract() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.lrv *.mkv *.mp4 *.avi *.mov *.mpg *.mpeg *.ts *.m4v *.ogv *.flv *.3gp *.divx *.webm *.xvid *.wmv)
+    factory_filter_media vids
 	shopt -u nocaseglob
 
 	if (( ${#vids[@]} == 0 )); then
@@ -22336,7 +22915,7 @@ run_subtox_extract() {
 	for file in "${vids[@]}"; do
 		[[ -f "$file" ]] || continue
 
-		base="$(basename "$file")"
+		base="$(basename -- "$file")"
 		stem="${base%.*}"
 		out_dir="subs_extracted/$stem"
 
@@ -22349,7 +22928,7 @@ run_subtox_extract() {
 				-select_streams s \
 				-show_entries stream=index \
 				-of csv=p=0 \
-				"$file" 2>/dev/null | wc -l | awk '{print $1}'
+				-- "$file" 2>/dev/null | wc -l | awk '{print $1}'
 		)"
 
 		stream_count="${stream_count:-0}"
@@ -22362,7 +22941,7 @@ run_subtox_extract() {
 			continue
 		fi
 
-		mkdir -p "$out_dir"
+		mkdir -p -- "$out_dir"
 
 		for ((idx=0; idx<stream_count; idx++)); do
 			codec="$(
@@ -22370,7 +22949,7 @@ run_subtox_extract() {
 					-select_streams "s:$idx" \
 					-show_entries stream=codec_name \
 					-of default=noprint_wrappers=1:nokey=1 \
-					"$file" 2>/dev/null | head -n 1
+					-- "$file" 2>/dev/null | head -n 1
 			)"
 
 			lang="$(
@@ -22378,7 +22957,7 @@ run_subtox_extract() {
 					-select_streams "s:$idx" \
 					-show_entries stream_tags=language \
 					-of default=noprint_wrappers=1:nokey=1 \
-					"$file" 2>/dev/null | head -n 1
+					-- "$file" 2>/dev/null | head -n 1
 			)"
 
 			codec="${codec:-unknown}"
@@ -22414,9 +22993,9 @@ run_subtox_extract() {
 			echo -e "${CYAN} = = > Track:${NC} ${YELLOW}$idx${NC} ${CYAN}| Codec:${NC} ${YELLOW}$codec${NC} ${CYAN}| Lang:${NC} ${YELLOW}$lang${NC}"
 			factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
 
-			rm -f -- "$out"
+    factory_require_vacant "$out" || continue
 
-			if ffmpeg -nostdin -hide_banner -loglevel error -y \
+			if ffmpeg -nostdin -hide_banner -loglevel error -n \
 				-i "$file" \
 				-map "0:s:$idx" \
 				-c:s copy \
@@ -22563,9 +23142,12 @@ run_smartgap_trim_only_batch_mode() {
 	echo
 
 	for f in "$intro_map_file" "$outro_map_file"; do
+        if [[ ! -f "$f" ]] && factory_occupied "$f"; then echo -e "${REB} = = > Map Name Conflict: $f${NC}"; return 1; fi
 		if [[ -f "$f" ]]; then
 			echo -e "${YE} = = > Existing Map Found:${NC} ${YELLOW}$f${NC}"
-			cp -- "$f" "${f}.bak_$(date '+%Y%m%d_%H%M%S')"
+            local map_backup
+            map_backup="$(next_available_output_path "${f}.bak_$(date '+%Y%m%d_%H%M%S')")" || return 1
+            cp -- "$f" "$map_backup" || return 1
 			echo -e "${CYAN} = = > Backup Created For:${NC} ${GREEN}$f${NC}"
 		fi
 	done
@@ -22658,6 +23240,7 @@ run_batch_normalize_to_mkv_tool() {
 
 	shopt -s nullglob nocaseglob
 	sources=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media sources
 	shopt -u nullglob nocaseglob
 
 	for f in "${sources[@]}"; do
@@ -22665,7 +23248,7 @@ run_batch_normalize_to_mkv_tool() {
 		# Keep this batch out of the helper's in-place MKV metadata branch.
 		[[ "${f,,}" == *.mkv ]] && media_is_matroska "$f" && continue
 		# Preserve unrelated destinations; disguised MKV uses a vacant suffix.
-		if [[ "${f,,}" != *.mkv ]] && [[ -e "${f%.*}.mkv" || -L "${f%.*}.mkv" ]]; then
+		if [[ "${f,,}" != *.mkv ]] && factory_occupied "${f%.*}.mkv"; then
 			echo -e "${YE} = = > Existing MKV Destination; Skipping:${NC} ${YELLOW}$f${NC}"
 			continue
 		fi
@@ -22714,7 +23297,7 @@ run_batch_normalize_to_mkv_tool() {
 		echo
 		factory_filename_line "${CYAN}[$count / $total] TARGET:${NC} " "$f"
 
-		if [[ "${f,,}" != *.mkv ]] && [[ -e "${f%.*}.mkv" || -L "${f%.*}.mkv" ]]; then
+		if [[ "${f,,}" != *.mkv ]] && factory_occupied "${f%.*}.mkv"; then
 			echo -e "${YE} = = > MKV Destination Appeared; Skipping:${NC} ${YELLOW}$f${NC}"
 			((fail_count+=1)) || :
 			continue
@@ -22758,6 +23341,181 @@ run_smartcut_logs_menu() {
 run_smc_custom_cutz() {
 	echo -e "${CYAN} = = > SMC Custom Cutz (placeholder)${NC}"
 	pause
+}
+
+# ================================================================
+# #MARKER: DETECTION MAP SAFETY / REJECTED EVIDENCE
+# ================================================================
+# The first two time fields alone authorize a cut. Blank fields are not zero.
+# Keep the seven-column maps unchanged; diagnostics have a separate ledger.
+detection_valid_times() {
+    local kind="$1" start="$2" end="$3"
+    [[ "$start" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+    if [[ "$kind" == outro && "$end" == end ]]; then
+        LC_ALL=C awk -v s="$start" 'BEGIN {exit !(s>0)}'
+        return $?
+    fi
+    [[ "$end" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+    LC_ALL=C awk -v k="$kind" -v s="$start" -v e="$end" 'BEGIN {exit !(e>s && (k!="outro" || s>0))}'
+}
+
+# Preserve the existing unquoted map format and untouched rows byte-for-byte.
+# Do not overwrite an established/manual numeric entry on a failed retry.
+# Replace an incomplete row for the same name rather than appending duplicates.
+detection_map_write() {
+    local map="$1" target="$2" start="$3" end="$4" shms="$5" ehms="$6" key="$7" diff="$8" kind=intro
+    [[ "$map" != "${OUTRO_MAP:-outro_map.csv}" ]] || kind=outro
+    if ! python3 - "$map" "$kind" "$target" "$start" "$end" "$shms" "$ehms" "$key" "$diff" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done) <<'PYMAP'
+import os, sys, tempfile, stat, re
+path, kind, target, *fields = sys.argv[1:]
+values = [target, *fields]
+if any(any(c in v for c in ',\r\n') for v in values):
+    sys.exit('Detection map cannot represent a comma or newline in an unquoted field')
+if os.path.islink(path):
+    sys.exit('Detection map is a symbolic link; refusing replacement')
+header = 'filename,start,end,start_hms,end_hms,template_used,diff\n'
+if os.path.exists(path):
+    with open(path, encoding='utf-8', errors='surrogateescape', newline='') as f:
+        lines = f.readlines()
+    if not lines or lines[0].rstrip('\r\n') != header.rstrip('\n'):
+        sys.exit('Unexpected detection map header')
+else:
+    lines = [header]
+names = {target, os.path.basename(target), os.path.abspath(target), os.path.realpath(target)}
+def matching(line):
+    return line.split(',', 1)[0] in names
+def established(line):
+    cols = line.rstrip('\r\n').split(',')
+    if len(cols) < 3 or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', cols[1]): return False
+    a = float(cols[1])
+    if cols[2] == 'end': return kind == 'outro'  # existing tail / intentional skeleton
+    if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', cols[2]): return False
+    b = float(cols[2])
+    return (b > a and (kind != 'outro' or a > 0)) or (kind == 'intro' and a == b == 0)  # intentional trim-only skeleton
+# Do not override prior authorized data (including existing trim-only rows).
+if any(matching(line) and established(line) for line in lines[1:]):
+    sys.exit(0)
+new = ','.join(values) + '\n'
+result = [lines[0]]
+written = False
+for line in lines[1:]:
+    if matching(line):
+        if not written:
+            result.append(new); written = True
+    else:
+        result.append(line)
+if not written:
+    if not result[-1].endswith('\n'): result[-1] += '\n'
+    result.append(new)
+fd, tmp = tempfile.mkstemp(prefix='.detection-map.', dir=os.path.dirname(path) or '.')
+try:
+    if os.path.exists(path): os.fchmod(fd, stat.S_IMODE(os.stat(path).st_mode))
+    with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
+        f.writelines(result)
+    os.replace(tmp, path)
+finally:
+    if os.path.exists(tmp): os.unlink(tmp)
+PYMAP
+    then
+        echo -e "${REB} = = > Detection Map Write Failed:${NC} ${YELLOW}$map${NC}" >&2
+        return 1
+    fi
+}
+
+# BEST_CANDIDATE records are diagnostic only, never an engine MATCH.
+# Choose the lowest reported hash difference from the attempted windows.
+detection_best_candidate() {
+    LC_ALL=C awk -F'|' '
+        $1=="BEST_CANDIDATE" {
+            s=d=k=""
+            for(i=2;i<=NF;i++){
+                if($i~/^start=/) {s=$i; sub(/^start=/,"",s)}
+                if($i~/^avg_diff=/) {d=$i; sub(/^avg_diff=/,"",d)}
+                if($i~/^template=/) {k=$i; sub(/^template=/,"",k)}
+            }
+            if(s~/^[0-9]+(\.[0-9]+)?$/ && d~/^[0-9]+(\.[0-9]+)?$/ && k!="" && (!found || d+0<best+0)){
+                found=1; best=d; line=s "|" k "|" d
+            }
+        } END {if(found) print line}'
+}
+
+detection_record_failure() {
+    local kind="$1" map="$2" target="$3" reason="$4" evidence="${5:-}"
+    local start="${6:-}" end="${7:-}" key="${8:-}" diff="${9:-}"
+    local best runtime shms="" ehms=""
+    if [[ -z "$start" ]]; then
+        best="$(printf '%s\n' "$evidence" | detection_best_candidate)"
+        if [[ -n "$best" ]]; then
+            IFS='|' read -r start key diff <<< "$best"
+            if [[ "$kind" == outro ]]; then
+                end="${10:-}"
+            else
+                runtime="$(get_file_duration_seconds "$key" || true)"
+                if [[ "$runtime" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                    end="$(LC_ALL=C awk -v s="$start" -v d="$runtime" 'BEGIN{printf "%.3f",s+d}')"
+                fi
+            fi
+        fi
+    fi
+    if [[ "$start" =~ ^[0-9]+([.][0-9]+)?$ ]]; then shms="$(seconds_to_hms "${start%.*}")"; fi
+    if [[ "$end" =~ ^[0-9]+([.][0-9]+)?$ ]]; then ehms="$(seconds_to_hms "${end%.*}")"; fi
+    [[ -z "$key" ]] || key="$(factory_template_map_path "$key")"
+    detection_map_write "$map" "$target" "" "" "$shms" "$ehms" "$key" "$diff" || return 1
+    # This separate append-only diagnostic CSV can contain quoted text safely.
+    if ! python3 - "$kind" "$target" "$reason" "$start" "$end" "$key" "$diff" "$evidence" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done) <<'PYINFO'
+import csv, datetime, os, sys
+path='detection_info.csv'
+if os.path.islink(path): sys.exit('Refusing symbolic link for detection_info.csv')
+header=['timestamp','method','filename','reason','candidate_start','candidate_end','template','diff','candidate_evidence']
+if os.path.exists(path) and os.path.getsize(path):
+    with open(path, newline='', encoding='utf-8') as f:
+        if next(csv.reader(f), []) != header: sys.exit('Unexpected detection_info.csv header')
+with open(path,'a',newline='',encoding='utf-8') as f:
+    w=csv.writer(f)
+    if f.tell()==0: w.writerow(header)
+    w.writerow([datetime.datetime.now().astimezone().isoformat(timespec='seconds'), *sys.argv[1:]])
+PYINFO
+    then
+        echo -e "${REB} = = > Detection Diagnostic Could Not Be Saved.${NC}" >&2
+        return 1
+    fi
+    echo -e "${YE} = = > Detection Not Approved; Timing Fields Left Empty.${NC}"
+}
+
+# Automatic duration rule preserved; padding is opt-in and follows the cap.
+intro_scout_candidate_depth() {
+    local duration="$1" pad="${INTRO_SCAN_DEPTH_PAD_SECONDS:-0}"
+    [[ "$pad" =~ ^[0-9]+([.][0-9]+)?$ ]] || pad=0
+    LC_ALL=C awk -v duration="$duration" -v pad="$pad" 'BEGIN {
+        v=duration*0.25
+        if(v<720) v=720
+        if(v>1500) v=1500
+        v+=pad
+        if(v>duration) v=duration
+        printf "%.3f",v
+    }'
+}
+
+# Validation gates only; do not alter candidate scoring, anchors or thresholds.
+# A 20% difference or 10s, whichever is larger, is the initial review tolerance.
+outro_duration_acceptable() {
+    local start="$1" end="$2" template="$3" runtime
+    runtime="$(get_file_duration_seconds "$template" || true)"
+    if ! detection_valid_times outro "$start" "$end" || [[ ! "$runtime" =~ ^[0-9]+([.][0-9]+)?$ ]] ||
+        ! LC_ALL=C awk -v s="$start" -v e="$end" -v t="$runtime" 'BEGIN{
+            delta=e-s-t; if(delta<0) delta=-delta
+            tol=t*0.20; if(tol<10) tol=10
+            exit !(t>0 && delta<=tol)
+        }'; then
+        echo -e "${REB} = = > Outro Duration Discrepancy Or Unverified Template Duration.${NC}"
+        echo -e "${CYAN} = = > Template Duration:${NC} ${YELLOW}${runtime:-unknown}s${NC}"
+        echo -e "${CYAN} = = > Proposed Start / End:${NC} ${YELLOW}$start / $end${NC}"
+        if [[ "$start" =~ ^[0-9]+([.][0-9]+)?$ && "$end" =~ ^[0-9]+([.][0-9]+)?$ && "$runtime" =~ ^[0-9]+([.][0-9]+)?$ ]] && LC_ALL=C awk -v t="$runtime" 'BEGIN{exit !(t>0)}'; then
+            echo -e "${CYAN} = = > Proposed Duration / Difference:${NC} ${YELLOW}$(LC_ALL=C awk -v s="$start" -v e="$end" -v t="$runtime" 'BEGIN{d=e-s-t; if(d<0)d=-d; printf "%.3fs / %.3fs (%.1f%%)",e-s,d,100*d/t}')${NC}"
+        fi
+        echo -e "${YE} = = > Withheld From Automatic SmartCut Plan. Manual Review Required.${NC}"
+        return 1
+    fi
 }
 
 # ================================================================
@@ -22861,7 +23619,8 @@ optimize_intro_template_for_fingerprint() {
 		return 1
 	fi
 
-	rm -f -- "$tmp_out"
+    factory_media_input "$src" || return 1
+    factory_require_vacant "$out" && factory_require_vacant "$tmp_out" || return 1
 
 	echo
 	echo -e "${CYAN}============================================================${NC}"
@@ -22882,7 +23641,7 @@ optimize_intro_template_for_fingerprint() {
 		-loglevel warning \
 		-stats \
 		-nostdin \
-		-y \
+		-n \
 		-i "$src" \
 		-ss "$start" \
 		-t "$duration" \
@@ -22933,7 +23692,7 @@ optimize_intro_template_for_fingerprint() {
 		return 1
 	fi
 
-	mv -f -- "$tmp_out" "$out"
+    factory_move "$tmp_out" "$out" || return 1
 
 	echo
 	echo -e "${GR} = = > Fingerprint Template Optimized:${NC} ${GREEN}$(factory_display_path "$out")${NC}"
@@ -22986,7 +23745,7 @@ factory_intro_review_retain() {
     tag="$(factory_intro_review_source_tag "$src")"
     stamp="$(date '+%Y%m%d_%H%M%S')"
     out="$(next_available_output_path "$INTRO_TEMPLATE_DIR/${prefix}_${tag}_${stamp}.mkv")"
-    if ! mv -- "$pending" "$out"; then
+    if ! factory_move "$pending" "$out"; then
         echo -e "${REB} = = > Could Not Preserve Review Clip:${NC} ${YELLOW}$pending${NC}"
         return 1
     fi
@@ -23008,7 +23767,7 @@ factory_intro_review_ffmpeg_fallback() {
     local dur tmp_out
     dur="$(awk -v s="$start" -v e="$end" 'BEGIN {printf "%.3f",e-s}')"
     tmp_out="${out%.mkv}.preview_tmp.mkv"
-    if [[ -e "$out" || -e "$tmp_out" ]]; then
+    if factory_occupied "$out" || factory_occupied "$tmp_out"; then
         echo -e "${REB} = = > Review Preview Output Already Exists. Nothing Was Overwritten.${NC}"
         return 1
     fi
@@ -23029,12 +23788,26 @@ factory_intro_review_ffmpeg_fallback() {
         echo -e "${REB} = = > Review Preview Duration Validation Failed.${NC}"
         return 1
     fi
-    if [[ -e "$out" ]]; then
+    if factory_occupied "$out"; then
         echo -e "${REB} = = > Review Destination Appeared During Preview. Not Overwriting It.${NC}"
         rm -f -- "$tmp_out"
         return 1
     fi
-    mv -- "$tmp_out" "$out"
+    factory_move "$tmp_out" "$out"
+}
+
+factory_intro_completion_choice() {
+    local answer
+    echo -e "${CYAN}     1)${YELLOW} Proceed Directly To Intro Detection Workflow${NC}"
+    echo -e "${CYAN}     0.)${YELLOW} Return${NC}"
+    while true; do
+        prompt_menu_choice " = = > Choose [1 | 0.=return]: " answer
+        case "$answer" in
+            1) FACTORY_OPEN_INTRO_WORKFLOW=1; return 0 ;;
+            ""|0.|q|Q) return 0 ;;
+            *) echo -e "${YE} = = > Invalid Selection.${NC}" ;;
+        esac
+    done
 }
 
 factory_review_build_intro_template() {
@@ -23071,11 +23844,8 @@ factory_review_build_intro_template() {
             if have_smartcut; then
                 echo -e "${CYAN} = = > Building Visible SmartCut Review Clip...${NC}"
                 if run_smartcut_colored "$src" "$review" "$keep_args" --keep; then
-                    if factory_intro_review_duration_ok "$review" "$duration"; then
-                        smc_ok=1
-                    else
-                        rm -f -- "$review"  # This invocation published it.
-                    fi
+                    # The common SmartCut guard already verified actual A/V timing.
+                    smc_ok=1
                 elif [[ -e "$review" || -L "$review" ]]; then
                     echo -e "${YE} = = > SmartCut Review Destination Occupied; Preserved.${NC}"
                     return 1
@@ -23130,6 +23900,7 @@ factory_review_build_intro_template() {
                         intro_title="$(factory_template_title_from_source intro "$src")"
                         factory_set_mkv_title_if_possible "$out" "$intro_title"
                         echo -e "${GR} = = > APPROVED TEMPLATE CREATED:${NC} ${GREEN}$(factory_display_path "$out")${NC}"
+                        local report_ready=0
                         if ! require_fingerprint_feature report "Fingerprint Report"; then
                             echo -e "${YE} = = > Approved Template Retained Without Fingerprint. Build Report Later From Intro Detection Menu.${NC}"
                         elif ! run_intro_template_fingerprint_report "$out"; then
@@ -23137,12 +23908,15 @@ factory_review_build_intro_template() {
                             echo -e "${YE} = = > Review Clip Also Retained For Inspection.${NC}"
                             pause
                             return 1
+                        else
+                            report_ready=1
                         fi
                         # Preserve previous diagnostic SMC reference intent,
                         # now visible and source-labeled instead of hidden.
                         if ! factory_intro_review_retain "$review" "$src" 'REFERENCE'; then
                             echo -e "${YE} = = > Review Clip Remains At Its Original Path.${NC}"
                         fi
+                        if ((report_ready)); then factory_intro_completion_choice; else pause; fi
                         return 0
                         ;;
                     2)
@@ -23188,13 +23962,24 @@ factory_import_existing_intro_clip() {
     local src duration out title choice f
     local -a targets=()
 
-    # Use the established Factory numbered picker in the working directory.
-    # Include SMC_ files: an existing SmartCut clip is a legitimate import.
+    resolve_intro_template_authority || return 0
+	# Offer repository clips first and working-folder clips in the same picker.
     shopt -s nullglob nocaseglob
-    targets=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    local -a locations=()
+    if [[ -d "$INTRO_TEMPLATE_DIR" && ! "$INTRO_TEMPLATE_DIR" -ef . ]]; then
+        locations+=("$INTRO_TEMPLATE_DIR/")
+    fi
+    locations+=("")
+    local location
+    for location in "${locations[@]}"; do
+        for f in "$location"*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv}; do
+            [[ -f "$f" ]] && targets+=("$f")
+        done
+    done
+    factory_filter_media targets
     shopt -u nullglob nocaseglob
     if (( ${#targets[@]} == 0 )); then
-        echo -e "${REB} = = > No Eligible Video Clips Found In This Working Directory.${NC}"
+        echo -e "${REB} = = > No Eligible Video Clips Found In Template Or Working Folder.${NC}"
         pause
         return 1
     fi
@@ -23243,16 +24028,16 @@ factory_import_existing_intro_clip() {
         return 1
     fi
     out="$(next_available_output_path "$INTRO_TEMPLATE_DIR/intro_template.mkv")"
-    if [[ -e "$out" || -L "$out" ]]; then
+    if factory_occupied "$out"; then
         echo -e "${REB} = = > Destination Already Exists:${NC} ${YELLOW}$out${NC}"
         pause
         return 1
     fi
-    factory_filename_line "${CYAN} = = > Destination:${NC} " "$out"
+    factory_filename_line "${CYAN} = = > Destination:${NC} " "$(factory_context_path "$out")"
     if ! optimize_intro_template_for_fingerprint "$src" 0 "$duration" "$out"; then
         echo -e "${REB} = = > Imported Clip Optimization Failed.${NC}"
         echo -e "${CYAN} = = > Source Unchanged:${NC} ${GREEN}$src${NC}"
-        echo -e "${CYAN} = = > Intended Destination:${NC} ${YELLOW}$out${NC}"
+        echo -e "${CYAN} = = > Intended Destination:${NC} ${YELLOW}$(factory_context_path "$out")${NC}"
         pause
         return 1
     fi
@@ -23270,8 +24055,8 @@ factory_import_existing_intro_clip() {
         pause
         return 1
     fi
-    echo -e "${GR} = = > IMPORTED INTRO TEMPLATE READY:${NC} ${GREEN}$out${NC}"
-    pause
+    echo -e "${GR} = = > IMPORTED INTRO TEMPLATE READY:${NC} ${GREEN}$(factory_context_path "$out")${NC}"
+    factory_intro_completion_choice
     return 0
 }
 
@@ -23300,16 +24085,17 @@ create_template_smc() {
     echo -e "${GREEN}       = = > CHOOSE TEMPLATE TYPE${NC}"
     echo -e "${CYAN}     =============================================================${NC}"
     echo
-    echo -e "${CYAN}     1) Intro Template + Fingerprint Optimizer${NC}"
-    echo -e "${CYAN}     2) Outro Template (Start + End)${NC}"
-    echo -e "${CYAN}     3) Import Existing Intro Clip — Optimize + Fingerprint${NC}"
-    echo -e "${CYAN}     0.) Return${NC}"
+    echo -e "${CYAN}     1)${NC} ${YELLOW}Intro Template + Fingerprint Optimizer${NC}"
+    echo -e "${CYAN}     2)${NC} ${YELLOW}Outro Template (Start + End)${NC}"
+    echo -e "${CYAN}     3)${NC} ${YELLOW}Import Existing Intro Clip — Optimize + Fingerprint${NC}"
+    echo -e "${CYAN}     0.)${NC} ${YELLOW}Return${NC}"
     echo
     prompt_menu_choice ' = = > Select Template Type [1-3 | 0.=return]: ' choice
     case "$choice" in
         1|2)
             shopt -s nullglob nocaseglob
             targets=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media targets
             shopt -u nocaseglob
             for f in "${targets[@]}"; do
                 [[ "$f" =~ ^SMC_ ]] && continue
@@ -23498,14 +24284,14 @@ factory_verify_subtitle_retention() {
     local source_count output_count
 
     if ! source_count="$(ffprobe -v error -select_streams s \
-        -show_entries stream=index -of csv=p=0 "$src" 2>/dev/null | \
+        -show_entries stream=index -of csv=p=0 -- "$src" 2>/dev/null | \
         awk 'NF {n++} END {print n+0}')"; then
         echo -e "${REB} = = > Subtitle Check: Could Not Inspect Source.${NC} ${YELLOW}$src${NC}"
         return 1
     fi
 
     if ! output_count="$(ffprobe -v error -select_streams s \
-        -show_entries stream=index -of csv=p=0 "$out" 2>/dev/null | \
+        -show_entries stream=index -of csv=p=0 -- "$out" 2>/dev/null | \
         awk 'NF {n++} END {print n+0}')"; then
         echo -e "${REB} = = > Subtitle Check: Could Not Inspect Output.${NC} ${YELLOW}$out${NC}"
         return 1
@@ -23530,8 +24316,9 @@ factory_verify_subtitle_retention() {
 # ffprobe reports Matroska and WebM as one family; inspect EBML DocType.
 # No decode is implied by this structural check. No source is modified.
 media_probe_summary() {
+    factory_media_input "$1" || return 1
     python3 - "$1" <<'PYMEDIA'
-import json, math, subprocess, sys
+import json, math, os, subprocess, sys
 path = sys.argv[1]
 def vint(f, is_id=False):
     first = f.read(1)
@@ -23543,7 +24330,7 @@ def vint(f, is_id=False):
     if len(tail) != n-1: raise ValueError('truncated EBML')
     return int.from_bytes(first+tail, 'big') if is_id else int.from_bytes(first+tail, 'big') & ((1 << (7*n))-1)
 try:
-    info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json','--',path], stderr=subprocess.DEVNULL))
+    info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json','--',path], stderr=None if os.environ.get('FACTORY_SHOW_PROBE_ERRORS')=='1' else subprocess.DEVNULL))
     fmt = info.get('format', {}); family = fmt.get('format_name','unknown')
     if family == 'matroska,webm':
         family = 'ebml-unknown'
@@ -23566,7 +24353,8 @@ try:
     streams = info.get('streams',[])
     counts = [sum(s.get('codec_type') == t and (t != 'video' or not s.get('disposition',{}).get('attached_pic',0)) for s in streams) for t in ('video','audio','subtitle','attachment')]
     print('|'.join(map(str,[family,duration,*counts])))
-except (OSError, ValueError, subprocess.CalledProcessError, KeyError):
+except (OSError, ValueError, subprocess.CalledProcessError, KeyError) as exc:
+    if os.environ.get("FACTORY_SHOW_PROBE_ERRORS")=="1": print(str(exc), file=sys.stderr)
     sys.exit(1)
 PYMEDIA
 }
@@ -23598,7 +24386,20 @@ media_verify_output() {
     local src="$1" out="$2" expected="${3:-source}" tol="${4:-2}"
     local video_policy="${5:-all}" audio_delta="${6:-0}" subtitle_delta="${7:-0}"
     local a b sf sd sv sa ss st of od ov oa os ot
-    if [[ ! -s "$out" ]] || ! a="$(media_probe_summary "$src")" || ! b="$(media_probe_summary "$out")"; then
+    if [[ "${FACTORY_SHOW_PROBE_ERRORS:-0}" == 1 ]]; then
+        if [[ ! -s "$out" ]]; then
+            echo -e "${REB} = = > OUTPUT VALIDATION FAILED: Candidate Missing Or Empty.${NC}" >&2
+            return 1
+        fi
+        if ! a="$(media_probe_summary "$src" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done))"; then
+            echo -e "${REB} = = > OUTPUT VALIDATION FAILED: Cannot Inspect Source.${NC}" >&2
+            return 1
+        fi
+        if ! b="$(media_probe_summary "$out" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done))"; then
+            echo -e "${REB} = = > OUTPUT VALIDATION FAILED: Cannot Inspect Candidate.${NC}" >&2
+            return 1
+        fi
+    elif [[ ! -s "$out" ]] || ! a="$(media_probe_summary "$src")" || ! b="$(media_probe_summary "$out")"; then
         echo -e "${REB} = = > OUTPUT VALIDATION FAILED: Cannot Inspect Source Or Output.${NC}" >&2
         return 1
     fi
@@ -23656,6 +24457,95 @@ except (ValueError, OverflowError): sys.exit(1)
 PYPLAN
 }
 
+# SmartCut timing authority: actual presentation packet endpoints, not subtitle
+# or aggregate container duration. Use the existing read-only packet scanner
+# without the Media Truth Probe's optional decode pass.
+smartcut_timing_scan() {
+    media_truth_packet_scan "$1" timing 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done)
+}
+
+# Resolve the source playback coordinate origin and maximum A/V endpoint.
+# Compare each retained stream's projected endpoints after stitching the plan.
+# Machine-readable runtime or plain-text timing evidence; caller colors it.
+smartcut_timing_evidence() {
+    python3 - "$@" <<'PYTIMING'
+import json, math, sys
+
+def load(raw):
+    data = json.loads(raw)
+    if not data.get('complete'):
+        raise ValueError('Packet inspection incomplete: '+str(data.get('excerpt', [])))
+    av = [s for s in data['streams'] if s['kind'] in ('video','audio')]
+    if not any(s['kind']=='video' for s in av): raise ValueError('No video timing')
+    for s in av:
+        if (not s['packets'] or s['missing_pts'] or s['corrupt'] or
+            s['first'] is None or s['end'] is None or
+            not s.get('last_duration') or s['last_duration'] <= 0 or
+            not all(math.isfinite(s[k]) for k in ('first','end')) or s['end'] <= s['first']):
+            raise ValueError('Unverified '+s['kind']+' stream '+str(s['index'])+' endpoints')
+    # Anchor the playback timeline to A/V only. A subtitle must not set its origin.
+    origin = min(s['first'] for s in av)
+    runtime = max(s['end'] for s in av)-origin
+    if not math.isfinite(runtime) or runtime <= 0: raise ValueError('Invalid A/V runtime')
+    return data, av, origin, runtime
+
+try:
+    mode, source, *args = sys.argv[1:]
+    src, streams, origin, duration = load(source)
+    if mode == 'runtime':
+        print(f'{duration:.6f}')
+        sys.exit(0)
+    product, intervals, op, tolerance = args
+    dst, outputs, out_origin, out_duration = load(product)
+    tol = float(tolerance)
+    removed = [tuple(map(float,line.split(','))) for line in intervals.splitlines()]
+    if op == '--keep':
+        kept = removed
+    else:
+        kept = []
+        a = 0.
+        for b,c in removed:
+            if b>a: kept.append((a,b))
+            a=c
+        if duration>a: kept.append((a,duration))
+    def project(s):
+        lo,hi = s['first']-origin,s['end']-origin
+        positions=[]; offset=0.
+        for a,b in kept:
+            x,y=max(lo,a),min(hi,b)
+            if y>x: positions.append((offset+x-a,offset+y-a))
+            offset+=b-a
+        if not positions: raise ValueError('Cut leaves no '+s['kind']+' timing')
+        return positions[0][0],positions[-1][1]
+    expected=[(s,project(s)) for s in streams]
+    first_expected=min(pair[0] for _,pair in expected)
+    first_actual=min(s['first'] for s in outputs)
+    failed=False
+    for kind in ('video','audio'):
+        a=[pair for s,pair in expected if s['kind']==kind]
+        b=[s for s in outputs if s['kind']==kind]
+        if len(a)!=len(b): raise ValueError('Unexpected '+kind+' stream count')
+        for i,((lo,hi),s) in enumerate(zip(a,b),1):
+            el,eh=lo-first_expected,hi-first_expected
+            al,ah=s['first']-first_actual,s['end']-first_actual
+            delta=max(abs(el-al),abs(eh-ah),abs((eh-el)-(ah-al)))
+            print(f'{kind.title()} {i}: expected {el:.3f}..{eh:.3f}s | actual {al:.3f}..{ah:.3f}s | deviation {delta:.3f}s (tolerance {tol:.3f}s)')
+            failed |= delta > tol + 0.000001
+    for label,data,av,zero,run in [('Source',src,streams,origin,duration),('Product',dst,outputs,out_origin,out_duration)]:
+        print(f'{label} A/V runtime: {run:.3f}s | container duration: '+str(data.get('format_duration')))
+        for s in data['streams']:
+            if s['kind']=='subtitle' and s['end'] is not None:
+                print(f'{label} subtitle {s["index"]} endpoint: {s["end"]-zero:.3f}s')
+        fmt=data.get('format_duration')
+        if fmt is not None and abs(fmt-run)>tol:
+            print(f'{label} container / A/V duration discrepancy: {fmt-run:+.3f}s (advisory)')
+    sys.exit(1 if failed else 0)
+except (ValueError, TypeError, KeyError, OverflowError) as exc:
+    print('Timing evidence unavailable: '+str(exc))
+    sys.exit(1)
+PYTIMING
+}
+
 smartcut_mkv_output_name() {
     local name
     name="$(build_stage_output_name SMC "$1")" || return 1
@@ -23665,15 +24555,15 @@ smartcut_mkv_output_name() {
 # Optional retention is transactional relative to the main cut. Publish only
 # verified clips; if any fails, remove only clips this invocation published.
 smartcut_retain_removed() {
-    local src="$1" out="$2" plan="$3" summary duration intervals range path n=0
+    local src="$1" out="$2" plan="$3" source_timing duration intervals range path n=0
     local -a created=()
-    summary="$(media_probe_summary "$src")" || return 1
-    IFS='|' read -r _ duration _ <<< "$summary"
+    source_timing="$(smartcut_timing_scan "$src")" || return 1
+    duration="$(smartcut_timing_evidence runtime "$source_timing")" || return 1
     intervals="$(smartcut_plan_intervals "$duration" "$plan")" || return 1
     while IFS= read -r range; do
         ((n+=1)) || :
         path="$(next_available_output_path "$(dirname -- "$out")/custom_cut_REMOVED_$(basename -- "${out%.*}")_$(printf '%02d' "$n").mkv")" || return 1
-        if ! run_smartcut_colored "$src" "$path" "$range" --keep; then
+        if ! run_smartcut_colored "$src" "$path" "$range" --keep "$source_timing"; then
             if ((${#created[@]})); then rm -f -- "${created[@]}"; fi
             echo -e "${REB} = = > Removed Clip Retention Failed; Original Preserved.${NC}"
             return 1
@@ -23685,26 +24575,80 @@ smartcut_retain_removed() {
     done
 }
 
+smartcut_preserve_attempt() {
+    local candidate="$1" out="$2" report="$3" dir name target evidence
+    [[ -f "$candidate" && ! -L "$candidate" && -s "$candidate" ]] || return 1
+    name="$(basename -- "$out")"
+    case "$name" in
+        TIPSNIP_TAILTUCK_*) name="TIPTRY_TAILTRY_${name#TIPSNIP_TAILTUCK_}" ;;
+        TIPSNIP_*) name="TIPTRY_${name#TIPSNIP_}" ;;
+        TAILTUCK_*) name="TAILTRY_${name#TAILTUCK_}" ;;
+        SMC_*) name="SMCTRY_${name#SMC_}" ;;
+        *) name="SMCTRY_$name" ;;
+    esac
+    dir="$(dirname -- "$out")/SMARTCUT_REVIEW"
+    [[ ! -L "$dir" ]] && mkdir -p -- "$dir" || return 1
+    target="$(next_available_output_path "$dir/$name")" || return 1
+    factory_publish "$candidate" "$target" || return 1
+    echo -e "${YE} = = > Unverified SmartCut Product Retained For Review:${NC} ${YELLOW}$(factory_display_path "$target")${NC}"
+    evidence="$(next_available_output_path "$target.review.txt")" || return 1
+    if ! factory_publish "$report" "$evidence"; then
+        echo -e "${YE} = = > Review Evidence Retained At:${NC} ${YELLOW}$(factory_display_path "$report")${NC}"
+        return 1
+    fi
+    echo -e "${CYAN} = = > Review Evidence:${NC} ${YELLOW}$(factory_display_path "$evidence")${NC}"
+}
+
 run_smartcut_colored() {
 	local file="$1"
 	local out="$2"
 	local cut_args="$3"
 	local operation="${4:---cut}"
-	local rc=0 summary duration intervals total expected tolerance tmpdir candidate
-    [[ "${out,,}" == *.mkv && ! -e "$out" && ! -L "$out" ]] || {
+	local rc=0 summary duration intervals total expected tolerance tmpdir candidate report source_timing product_timing timing_text validation_text source_reason="" reason=""
+    local FACTORY_SHOW_PROBE_ERRORS=1
+    SMARTCUT_VERIFIED_EXPECTED=""
+    SMARTCUT_VERIFIED_ACTUAL=""
+    export FACTORY_SHOW_PROBE_ERRORS
+    [[ "${out,,}" == *.mkv ]] && factory_paths check "$out" || {
         echo -e "${REB} = = > SmartCut Requires A Vacant MKV Destination:${NC} ${YELLOW}$out${NC}"
         return 1
     }
-    summary="$(media_probe_summary "$file")" || return 1
-    IFS='|' read -r _ duration _ <<< "$summary"
+    if ! summary="$(media_probe_summary "$file" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done))"; then
+        echo -e "${REB} = = > Cannot Inspect SmartCut Source. Retry Recommended:${NC} ${YELLOW}$file${NC}"
+        return 1
+    fi
+    echo -e "${CYAN} = = > Measuring Source Video / Audio Timing...${NC}"
+    source_timing="${5:-}"
+    if [[ -z "$source_timing" ]]; then
+        source_timing="$(smartcut_timing_scan "$file")" || source_timing=""
+    fi
+    if ! duration="$(smartcut_timing_evidence runtime "$source_timing")"; then
+        source_reason="${duration:-Source packet timing unavailable}"
+        echo -e "${YE} = = > Source A/V Timing Unverified; Product Will Require Review:${NC} ${YELLOW}$file${NC}"
+        [[ -z "$source_reason" ]] || printf '%b%s%b\n' "$BW" "$source_reason" "$NC"
+        IFS='|' read -r _ duration _ <<< "$summary"
+        [[ "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+    fi
     intervals="$(smartcut_plan_intervals "$duration" "$cut_args")" || {
         echo -e "${REB} = = > Invalid SmartCut Interval Plan.${NC}"; return 1;
     }
     total="$(LC_ALL=C awk -F, '{t+=$2-$1} END {printf "%.6f",t}' <<< "$intervals")"
     expected="$(LC_ALL=C awk -v d="$duration" -v t="$total" -v op="$operation" 'BEGIN {printf "%.6f",op=="--keep"?t:d-t}')"
     if ! LC_ALL=C awk -v d="$expected" 'BEGIN {exit !(d>0)}'; then return 1; fi
-    tolerance="$(LC_ALL=C awk -v t="$total" 'BEGIN {t*=0.2; if(t<0.15)t=0.15; if(t>0.75)t=0.75; printf "%.3f",t}')"
-    media_notice_disguised_mkv "$file"
+    # ============================================================
+    # #MARKER: SMARTCUT A/V DURATION VALIDATION TOLERANCE
+    # ============================================================
+    # Manual adjustment in seconds (minimum 0.150, up to 3 decimal places).
+    # Applies to --cut and --keep. Keep the 20% rule for shorter intervals.
+    local SMC_DURATION_TOLERANCE_MAX=1.544
+    tolerance="$(LC_ALL=C awk -v t="$total" -v cap="$SMC_DURATION_TOLERANCE_MAX" 'BEGIN {
+        if (cap !~ /^[0-9]+([.][0-9][0-9]?[0-9]?)?$/ || cap+0 < 0.15) exit 1
+        t*=0.2; if(t<0.15)t=0.15; if(t>cap+0)t=cap; printf "%.3f",t
+    }')" || {
+        echo -e "${REB} = = > Invalid SMC_DURATION_TOLERANCE_MAX. Use Seconds At Or Above 0.150 With Up To Three Decimal Places.${NC}"
+        return 1
+    }
+    FACTORY_SHOW_PROBE_ERRORS=0 media_notice_disguised_mkv "$file"
 
 	# V244: Use the existing colored output and verification for both
 	# --cut (normal surgeries) and --keep (template reference builds).
@@ -23716,8 +24660,13 @@ run_smartcut_colored() {
 
 	tmpdir="$(mktemp -d -- "$(dirname -- "$out")/.smartcut.XXXXXXXX")" || return 1
     candidate="$tmpdir/$(basename -- "$out")"
+    report="$tmpdir/review.txt"
+    printf 'Source: %s\nPlan: %s %s\nPlanning runtime: %ss\nExpected retained timeline: %ss\nTolerance: %ss\n' "$file" "$operation" "$cut_args" "$duration" "$expected" "$tolerance" > "$report" || return 1
+    if [[ -n "$source_reason" ]]; then printf '%s\n' "$source_reason" >> "$report"; fi
     echo -e "${CYAN} = = > Running SmartCut....${GREEN}Support Them Here: ${RE}https://${BW}smartmediacutter${CY}.com/${NC}"
-    if (set -o pipefail; "$SMC_BIN" "$file" "$candidate" "$operation" "$cut_args" 2>&1 | while IFS= read -r line; do
+    local smc_input="$file"
+    [[ $smc_input == -* ]] && smc_input="./$smc_input"
+    if (set -o pipefail; "$SMC_BIN" "$smc_input" "$candidate" "$operation" "$cut_args" 2>&1 | while IFS= read -r line; do
 		case "$line" in
 			*"completed successfully"*|*"Output saved"*)
 				echo -e "${WHITE}${line}${NC}"
@@ -23737,13 +24686,56 @@ run_smartcut_colored() {
     else
         rc=$?
     fi
-    if (( rc != 0 )) || ! media_verify_output "$file" "$candidate" "$expected" "$tolerance" || ! ln -T -- "$candidate" "$out"; then
-        rm -f -- "$candidate"; rmdir -- "$tmpdir"
+    if (( rc != 0 )); then
+        reason="SmartCut engine exit status $rc"
+    elif ! validation_text="$(media_verify_output "$file" "$candidate" skip "$tolerance" 2>&1)"; then
+        printf '%s\n' "$validation_text" >&2
+        printf '%s\n' "$validation_text" | sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' >> "$report"
+        reason="Container / stream validation failed"
+    else
+        echo -e "${CYAN} = = > Measuring Product Video / Audio Timing...${NC}"
+        if ! product_timing="$(smartcut_timing_scan "$candidate")"; then
+            printf '%s\n' "$product_timing" >> "$report"
+            reason="Product packet inspection failed"
+        elif [[ -n "$source_reason" ]]; then
+            reason="Source A/V timing unverified; container used for planning only"
+            printf 'Product packet evidence: %s\n' "$product_timing" >> "$report"
+        else
+            if ! timing_text="$(smartcut_timing_evidence compare "$source_timing" "$product_timing" "$intervals" "$operation" "$tolerance")"; then
+                reason="Video / audio duration validation failed"
+            fi
+            printf '%s\n' "$timing_text" >> "$report"
+            while IFS= read -r line; do
+                case "$line" in
+                    *advisory*) printf '%b = = > %s%b\n' "$YE" "$line" "$NC" ;;
+                    *) printf '%b = = > %s%b\n' "$BW" "$line" "$NC" ;;
+                esac
+            done <<< "$timing_text"
+        fi
+        if [[ -z "$reason" ]] && ! factory_publish "$candidate" "$out"; then
+            reason="Destination publication failed"
+        fi
+    fi
+    if [[ -n "$reason" ]]; then
+        printf 'Rejected: %s\n' "$reason" >> "$report"
+        echo -e "${REB} = = > SmartCut Review Required:${NC} ${YELLOW}$reason${NC}"
+        if [[ -s "$candidate" ]]; then
+            if ! smartcut_preserve_attempt "$candidate" "$out" "$report"; then
+                echo -e "${REB} = = > Review Product Could Not Be Fully Relocated; Retained At:${NC} ${YELLOW}$(factory_display_path "$candidate")${NC}"
+                echo -e "${REB} = = > SmartCut Output Not Approved; Source Retained.${NC}"
+                return 1
+            fi
+        else
+            echo -e "${YE} = = > No Review Product Available. Retry Recommended.${NC}"
+        fi
+        rm -f -- "$candidate" "$report"; rmdir -- "$tmpdir"
         echo -e "${REB} = = > SmartCut Output Not Approved; Source Retained.${NC}"
         return 1
     fi
-    rm -f -- "$candidate"; rmdir -- "$tmpdir"
+    rm -f -- "$candidate" "$report"; rmdir -- "$tmpdir"
     if [[ "$operation" == --cut ]]; then media_warn_copy_size "$file" "$out" "$duration" "$expected"; fi
+    SMARTCUT_VERIFIED_EXPECTED="$expected"
+    SMARTCUT_VERIFIED_ACTUAL="$(smartcut_timing_evidence runtime "$product_timing")"
     echo -e "${GR} = = > SmartCut Output Verified:${NC} ${GREEN}$out${NC}"
     return 0
 }
@@ -23787,26 +24779,26 @@ echo -e "${CYAN} = = > Barfix:${NC} ${YELLOW}$([[ "${SMC_BARFIX_LITE_ENABLED:-1}
 echo
 
 	# input with "enter = keep last"
-	local input
+	local input pending_tip="$TIP_TRIM_SECONDS" pending_tail="$TAIL_TRIM_SECONDS"
 
-	prompt_read " = = > Tip Snip Seconds (Current Setting ${TIP_TRIM_SECONDS}): " input
+	prompt_read " = = > Tip Snip Seconds (Current Setting ${TIP_TRIM_SECONDS} | 0.=return): " input
 	if is_exit_token "$input"; then
 		echo -e "${YELLOW} = = > Batch Cancelled.${NC}"
 		return 0
 	fi
-	[[ -n "$input" ]] && TIP_TRIM_SECONDS="$input"
+	[[ -n "$input" ]] && pending_tip="$input"
 
-	prompt_read " = = > Tail Tuck Seconds (Current Setting ${TAIL_TRIM_SECONDS}): " input
+	prompt_read " = = > Tail Tuck Seconds (Current Setting ${TAIL_TRIM_SECONDS} | 0.=return): " input
 	if is_exit_token "$input"; then
 		echo -e "${YELLOW} = = > Batch Cancelled.${NC}"
 		return 0
 	fi
-	[[ -n "$input" ]] && TAIL_TRIM_SECONDS="$input"
+	[[ -n "$input" ]] && pending_tail="$input"
 
 	smc_phase_banner "CUT PLAN"
 	echo -e "${CYAN} = = > CSV Source:${NC} ${GREEN}$csv${NC}"
-	echo -e "${CYAN} = = > Tip Snip:${NC}  ${YELLOW}${TIP_TRIM_SECONDS}s${NC}"
-	echo -e "${CYAN} = = > Tail Tuck:${NC} ${YELLOW}${TAIL_TRIM_SECONDS}s${NC}"
+	echo -e "${CYAN} = = > Tip Snip:${NC}  ${YELLOW}${pending_tip}s${NC}"
+	echo -e "${CYAN} = = > Tail Tuck:${NC} ${YELLOW}${pending_tail}s${NC}"
 	echo -e "${CYAN} = = > Global Offset:${NC} ${YELLOW}${tip_offset}s${NC}"
 	echo -e "${CYAN} = = > Intro Pre-Pad:${NC} ${YELLOW}${intro_pad_before}s${NC}"
 	echo -e "${CYAN} = = > Intro Post-Pad:${NC} ${YELLOW}${intro_pad_after}s${NC}"
@@ -23819,19 +24811,26 @@ echo
 	echo -e "${CYAN}     1) Pilot First File${NC}"
 	echo -e "${CYAN}     2) Pilot First 3 Files${NC}"
 	echo -e "${CYAN}     3) Full Batch${NC}"
+	echo -e "${CYAN}     0.) Return${NC}"
 	echo
 
-	prompt_menu_choice " = = > Select Scope [1-3 | default=1]: " pilot_mode
-
-	case "${pilot_mode:-1}" in
-		1) max_files=1 ;;
-		2) max_files=3 ;;
-		3) max_files=0 ;;
-		*)
-			echo -e "${YE} = = > Invalid Scope. Using Pilot First File.${NC}"
-			max_files=1
-			;;
-	esac
+	while true; do
+		# Distinguish EOF from an intentional Enter before starting work.
+		factory_restore_terminal
+		echo -ne "${YELLOW} = = > Select Scope [1-3 | Enter=1 | 0.=return]: ${NC}${GREEN}"
+		if ! IFS= read -r pilot_mode; then echo -e "${NC}"; return 0; fi
+		echo -e "${NC}"
+		case "$pilot_mode" in
+			0.|q|Q) return 0 ;;
+			""|1) max_files=1 ;;
+			2) max_files=3 ;;
+			3) max_files=0 ;;
+			*) echo -e "${YE} = = > Invalid Scope. Choose 1, 2, 3 Or 0. To Return.${NC}"; continue ;;
+		esac
+		break
+	done
+	TIP_TRIM_SECONDS="$pending_tip"
+	TAIL_TRIM_SECONDS="$pending_tail"
 
 	if (( max_files > 0 )); then
 		PILOT_MODE=1
@@ -23858,6 +24857,7 @@ if (( csv_mode == 0 )); then
 	done
 
 	manual_targets=("${filtered[@]}")
+    factory_filter_media manual_targets
 
 	if (( ${#manual_targets[@]} == 0 )); then
 		echo -e "${REB} = = > No eligible video files found.${NC}"
@@ -23903,7 +24903,7 @@ if (( csv_mode == 0 )); then
 		fi
 
 		if [[ -z "$cut_args" ]]; then
-			echo -e "${YE} = = > No Tip Or Tail Cut Requested. Skipping:${NC} $file"
+			echo -e "${YE} = = > No Tip Or Tail Cut Requested. Skipping:${NC} ${YELLOW}$file${NC}"
 			continue
 		fi
 
@@ -23920,7 +24920,7 @@ if (( csv_mode == 0 )); then
 		duration="$(ffprobe -v error \
 			-show_entries format=duration \
 			-of default=noprint_wrappers=1:nokey=1 \
-			"$file" 2>/dev/null || true)"
+			-- "$file" 2>/dev/null || true)"
 
 		duration_int="$(awk -v d="${duration:-0}" 'BEGIN { printf "%d", d }')"
 		total_cut="$(awk -v tip="${TIP_TRIM_SECONDS:-0}" -v tail="${TAIL_TRIM_SECONDS:-0}" 'BEGIN { printf "%d", tip + tail }')"
@@ -23936,7 +24936,7 @@ if (( csv_mode == 0 )); then
 			continue
 		fi
 
-		out="$(smartcut_mkv_output_name "$file")"
+		out="$(smartcut_mkv_output_name "$file")" || { pause; continue; }
 
 		if [[ "${PILOT_MODE:-0}" == "1" ]]; then
 			pilot_register_restore_point "$file" "SMC_TIPTAIL_PILOT_SOURCE"
@@ -23944,7 +24944,7 @@ if (( csv_mode == 0 )); then
 		fi
 
 
-		if [[ -e "$out" || -L "$out" ]]; then
+		if factory_occupied "$out"; then
 			echo -e "${YE} = = > SMC Output Already Exists. Skipping To Avoid Overwrite:${NC} ${YELLOW}$out${NC}"
 			continue
 		fi
@@ -24001,7 +25001,7 @@ while IFS=, read -r file start end _; do
 	local resolved_file=""
 
 	if ! resolved_file="$(resolve_media_file_from_map_name "$file")"; then
-		echo -e "${YE} = = > CSV Source Missing. Skipping:${NC} ${YELLOW}$file${NC}"
+		echo -e "${YE} = = > Media File Referenced By CSV Not Found. Check Spelling And Capitalization. Skipping:${NC} ${YELLOW}$file${NC}"
 		continue
 	fi
 
@@ -24011,6 +25011,7 @@ while IFS=, read -r file start end _; do
 		echo -e "${CYAN}     Disk:${NC} ${GREEN}$resolved_file${NC}"
 		file="$resolved_file"
 	fi
+    factory_media_input "$file" || continue
 
 	# ================================================================
 	# #MARKER: SMC PILOT LIMITER
@@ -24024,6 +25025,8 @@ while IFS=, read -r file start end _; do
 
 	local adj_start adj_end cut_args out
 
+	cut_args=""
+	if detection_valid_times intro "$start" "$end"; then
 	adj_start=$(awk -v s="$start" -v o="$tip_offset" -v p="$intro_pad_before" 'BEGIN{
 		v=s+o-p
 		if (v < 0) v=0
@@ -24044,15 +25047,18 @@ while IFS=, read -r file start end _; do
 	if awk -v s="$adj_start" -v e="$adj_end" 'BEGIN { exit !(e > s) }'; then
 		cut_args="$adj_start,$adj_end"
 	fi
+	elif ! [[ "$start" =~ ^0+([.]0+)?$ && "$end" =~ ^0+([.]0+)?$ ]]; then
+		echo -e "${YE} = = > No Approved Intro Timing:${NC} ${YELLOW}$file${NC}"
+	fi
 
 	# ================================================================
 	# #MARKER: SMC OUTRO_MAP MERGE
 	# ================================================================
-	local outro_start=""
+	local outro_start="" outro_end="" outro_pair=""
 	local adj_outro_start=""
 
 	if [[ -f "${OUTRO_MAP:-outro_map.csv}" ]]; then
-		outro_start="$(
+		outro_pair="$(
 			awk -F, -v target="$file" '
 				function stem(x) {
 					gsub(/^.*\//, "", x)
@@ -24063,20 +25069,22 @@ while IFS=, read -r file start end _; do
 				NR == 1 { next }
 
 				$1 == target || stem($1) == stem(target) {
-					print $2
+					print $2 "," $3
 					exit
 				}
 			' "${OUTRO_MAP:-outro_map.csv}"
 		)"
 	fi
 
-	if [[ -n "$outro_start" ]]; then
+	IFS=, read -r outro_start outro_end <<< "$outro_pair"
+	if detection_valid_times outro "$outro_start" "$outro_end"; then
 		adj_outro_start="$(awk -v s="$outro_start" -v p="$outro_pad_before" 'BEGIN{
 			v=s-p
 			if (v < 0) v=0
 			printf "%.3f", v
 		}')"
 
+		if LC_ALL=C awk -v s="$adj_outro_start" 'BEGIN{exit !(s>0)}'; then
 		if [[ -n "$cut_args" ]]; then
 			cut_args="$cut_args,$adj_outro_start,end"
 		else
@@ -24086,6 +25094,11 @@ while IFS=, read -r file start end _; do
 		echo -e "${CYAN} = = > OutroMap Match:${NC} ${YELLOW}${outro_start},end${NC}"
 		echo -e "${CYAN} = = > Outro Pre-Pad Applied:${NC} ${YELLOW}${outro_pad_before}s${NC}"
 		echo -e "${CYAN} = = > Adjusted Outro Cut:${NC} ${YELLOW}${adj_outro_start},end${NC}"
+		else
+			echo -e "${REB} = = > Outro Padding Would Remove Entire Video; Outro Cut Withheld.${NC}"
+		fi
+	elif [[ -n "$outro_pair" && "$outro_pair" != "0,end" ]]; then
+		echo -e "${YE} = = > No Approved Outro Timing:${NC} ${YELLOW}$file${NC}"
 	fi
 
 	if awk -v t="$TIP_TRIM_SECONDS" 'BEGIN{exit !(t > 0)}'; then
@@ -24109,9 +25122,9 @@ while IFS=, read -r file start end _; do
 		continue
 	fi
 
-	out="$(smartcut_mkv_output_name "$file")"
+	out="$(smartcut_mkv_output_name "$file")" || { pause; continue; }
 
-	if [[ -e "$out" || -L "$out" ]]; then
+	if factory_occupied "$out"; then
 		echo -e "${YE} = = > SMC Output Already Exists. Skipping To Avoid Overwrite:${NC} ${YELLOW}$out${NC}"
 		continue
 	fi
@@ -24259,8 +25272,16 @@ smartcut_session_varz_menu() {
 				prompt_read " = = > Intro Scan Start Seconds (current ${INTRO_SCAN_START:-${DEFAULT_SCAN_START:-30}}): " input
 				[[ -n "$input" ]] && INTRO_SCAN_START="$input"
 
-				prompt_read " = = > Max Intro Scan Seconds (current ${INTRO_MAX_SCAN:-${DEFAULT_MAX_SCAN:-601}}): " input
-				[[ -n "$input" ]] && INTRO_MAX_SCAN="$input"
+				echo -e "${YE} = = > Additional Scan Depth Padding Extends The Automatic Scan And Increases Processing Time.${NC}"
+				echo -e "${CYAN} = = > For Those Occasions When An Intro Is Further In Than An Intro Ought To Be.${NC}"
+				prompt_read " = = > Additional Intro Scan Depth Padding Seconds (current ${INTRO_SCAN_DEPTH_PAD_SECONDS:-0}): " input
+				if [[ -n "$input" ]]; then
+					if [[ "$input" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+						INTRO_SCAN_DEPTH_PAD_SECONDS="$input"
+					else
+						echo -e "${REB} = = > Invalid Padding. Retaining Current Setting.${NC}"
+					fi
+				fi
 
 				prompt_read " = = > Intro Hash Diff Threshold (current ${INTRO_HASH_DIFF:-${DEFAULT_HASH_DIFF:-12}}): " input
 				[[ -n "$input" ]] && INTRO_HASH_DIFF="$input"
@@ -24268,7 +25289,7 @@ smartcut_session_varz_menu() {
 				prompt_read " = = > Intro Step Size Seconds (current ${INTRO_STEP_SIZE:-1}): " input
 				[[ -n "$input" ]] && INTRO_STEP_SIZE="$input"
 
-				prompt_read " = = > Intro Anchor Seconds CSV (CSV or auto) (current ${INTRO_ANCHOR_SECONDS:-3,5,7}): " input
+				prompt_read " = = > Intro Anchor Seconds CSV (CSV or auto) (current ${INTRO_ANCHOR_SECONDS:-auto}): " input
 				[[ -n "$input" ]] && INTRO_ANCHOR_SECONDS="$input"
 
 				echo
@@ -24311,7 +25332,7 @@ smartcut_session_varz_menu() {
 				prompt_read " = = > Outro Step Size Seconds (current ${OUTRO_STEP_SIZE:-1}): " input
 				[[ -n "$input" ]] && OUTRO_STEP_SIZE="$input"
 
-				prompt_read " = = > Outro Anchor Seconds CSV (CSV or auto) (current ${OUTRO_ANCHOR_SECONDS:-8,12,16}): " input
+				prompt_read " = = > Outro Anchor Seconds CSV (CSV or auto) (current ${OUTRO_ANCHOR_SECONDS:-auto}): " input
 				[[ -n "$input" ]] && OUTRO_ANCHOR_SECONDS="$input"
 
 				echo
@@ -24525,6 +25546,7 @@ run_smartcut_menu() {
 				# --------------------------------------------------------
 				shopt -s nullglob nocaseglob
 				targets=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media targets
 				shopt -u nocaseglob
 
 				if (( ${#targets[@]} == 0 )); then
@@ -24539,6 +25561,8 @@ run_smartcut_menu() {
 				fi
 
 				file="${targets[0]}"
+                out="$(smartcut_mkv_output_name "$file")" || { pause; continue; }
+                out="$(next_available_output_path "$out")" || { pause; continue; }
 
 				echo
 				factory_filename_line "${CYAN} = = > Selected:${NC} " "$file"
@@ -24620,6 +25644,7 @@ run_smartcut_menu() {
 				factory_filename_line "${CYAN} = = > File:${NC} " "$file"
 				echo -e "${CYAN} = = > Cut Args:${NC} ${YELLOW}$cut_args${NC}"
 				smc_explain_cut_plan "$cut_args"
+                factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
                 local retain_removed=0
                 if ask_yes_no " = = > Retain Removed Material As Separate Clip? (y/N): "; then retain_removed=1; fi
                 echo
@@ -24632,11 +25657,9 @@ run_smartcut_menu() {
 				# --------------------------------------------------------
 				# PREP OUTPUT (OEM + PREFIX)
 				# --------------------------------------------------------
-				out="$(smartcut_mkv_output_name "$file")"
-
 				# Never risk overwriting an existing stage output. The common
 				# SmartCut helper validates container, stream counts and duration.
-				if [[ -e "$out" || -L "$out" ]]; then
+				if factory_occupied "$out"; then
 					echo -e "${YE} = = > SMC Output Already Exists; Skipping:${NC} ${YELLOW}$out${NC}"
 					pause
 					continue
@@ -24694,6 +25717,7 @@ run_smartcut_menu() {
 				if ! create_template_smc; then
 					echo -e "${YE} = = > Template Build Ended Without Success; Returning To SmartCut Menu.${NC}"
 				fi
+				if [[ ${FACTORY_OPEN_INTRO_WORKFLOW:-0} == 1 ]]; then return 0; fi
 				;;
 			*)
 				echo -e "${YE} = = > Invalid Selection.${NC}"
@@ -24741,6 +25765,9 @@ run_smartgap_menu() {
     	    return 0
         fi
 
+        if [[ $smartgap_choice == 1 ]]; then
+            factory_require_tools "SMARTGAP pilot timing" bc || continue
+        fi
         case "$smartgap_choice" in
 			1)
 				echo
@@ -24792,7 +25819,7 @@ run_smartgap_menu() {
 				PILOT_MAP="intro_map.csv"
 
 				if [[ -f "$ORIG_MAP" ]]; then
-					mv "$ORIG_MAP" "$BACKUP_MAP"
+                    factory_apply_pair "$ORIG_MAP" "$BACKUP_MAP" READY || { pause; return 0; }
 					echo -e "${YE} = = > NOTICE: For This Temp Run intro_map.csv Renamed.${NC}"
 					echo -e "${YE} = = > Backup Preserved You Can Find Your Original Named >${NC} ${GREEN}$BACKUP_MAP${NC}"
 					echo
@@ -24806,7 +25833,7 @@ run_smartgap_menu() {
 				# ========================================================
 				echo -e "${CYAN} = = > Building Pilot Map...${NC}"
 
-				head -n 1 "$BACKUP_MAP" > "$PILOT_MAP"
+				head -n 1 -- "$BACKUP_MAP" > "$PILOT_MAP"
 
 				if command -v shuf >/dev/null 2>&1; then
 					tail -n +2 "$BACKUP_MAP" | shuf | head -n 3 >> "$PILOT_MAP"
@@ -24814,7 +25841,7 @@ run_smartgap_menu() {
 					tail -n +2 "$BACKUP_MAP" | head -n 3 >> "$PILOT_MAP"
 				fi
 
-				echo -e "${GREEN} = = > Pilot Map Ready:${NC} $PILOT_MAP"
+				echo -e "${GREEN} = = > Pilot Map Ready:${NC} ${YELLOW}$PILOT_MAP${NC}"
 				echo
 
 				# ========================================================
@@ -24854,8 +25881,8 @@ run_smartgap_menu() {
 							remove_all_pilot_outputs
 							echo -e "${GREEN} = = > Proceeding To Full Run...${NC}"
 
-							rm -f "$PILOT_MAP"
-							mv "$BACKUP_MAP" "$ORIG_MAP"
+							rm -f -- "$PILOT_MAP"
+							mv -- "$BACKUP_MAP" "$ORIG_MAP"
 							echo -e "${CYAN} = = > Backup Restored To Your Original Named >${NC} ${GREEN}intro_map.csv${NC}"
 
 							PILOT_MODE=0
@@ -24873,7 +25900,7 @@ run_smartgap_menu() {
 
 							pilot_redo_session
 
-							head -n 1 "$BACKUP_MAP" > "$PILOT_MAP"
+							head -n 1 -- "$BACKUP_MAP" > "$PILOT_MAP"
 
 							if command -v shuf >/dev/null 2>&1; then
 								tail -n +2 "$BACKUP_MAP" | shuf | head -n 3 >> "$PILOT_MAP"
@@ -24887,10 +25914,10 @@ run_smartgap_menu() {
 
 							pilot_abort_recovery
 
-							rm -f "$PILOT_MAP"
+							rm -f -- "$PILOT_MAP"
 
 							if [[ -f "$BACKUP_MAP" ]]; then
-								mv "$BACKUP_MAP" "$ORIG_MAP"
+								mv -- "$BACKUP_MAP" "$ORIG_MAP"
 							fi
 
 							PILOT_MODE=0
@@ -25042,7 +26069,7 @@ join_stage_source() {
 join_two_clips_execute() (
     local part1="$1" part2="$2" out="$3" a b ad bd av bv expected tolerance actual rc=0
     local join_tmpdir join_candidate
-    [[ ! -e "$out" && ! -L "$out" ]] || return 1
+    factory_paths check "$out" || return 1
     part1="$(realpath -e -- "$part1")" || return 1
     part2="$(realpath -e -- "$part2")" || return 1
     [[ -f "$part1" && -f "$part2" ]] || return 1
@@ -25084,7 +26111,7 @@ join_two_clips_execute() (
     media_verify_output "$part2" "$join_candidate" "$expected" "$tolerance" || return 1
     actual="$(media_probe_summary "$join_candidate")" || return 1
     IFS='|' read -r _ actual _ <<< "$actual"
-    ln -T -- "$join_candidate" "$out" || return 1
+    factory_publish "$join_candidate" "$out" || return 1
     echo -e "${CYAN} = = > Verified Combined Duration:${NC} ${GR}${actual}s${NC}"
     factory_filename_line "${GR} = = > Joined Output Created:${NC} " "$out"
 )
@@ -25104,6 +26131,7 @@ run_join_two_clips() {
 
     shopt -s nullglob nocaseglob
     join_sources=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media join_sources
     shopt -u nullglob nocaseglob
 
     if [[ ${#join_sources[@]} -eq 0 ]]; then
@@ -25134,7 +26162,7 @@ run_join_two_clips() {
     out="JOINED_${base1}.mkv"
 
     # This is a non-destructive Factory tool: never overwrite a prior join.
-    if [[ -e "$out" || -L "$out" ]]; then
+    if factory_occupied "$out"; then
         echo -e "${YE} = = > Joined Output Already Exists; Refusing Overwrite:${NC} ${YELLOW}$out${NC}"
         pause
         return 0
@@ -25191,6 +26219,7 @@ triage_choose_single_working_file() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
 	shopt -u nullglob nocaseglob
 
 	for f in "${vids[@]}"; do
@@ -25264,6 +26293,7 @@ triage_choose_single_source_file() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
 	shopt -u nullglob nocaseglob
 
 	for f in "${vids[@]}"; do
@@ -25357,6 +26387,9 @@ triage_choose_single_source_file() {
 # ======================================================================
 smc_build_experimental_join_command() {
     local SMC_BIN="$1" CLIP_A="$2" CLIP_B="$3" OUT_FILE="$4"
+    [[ $CLIP_A == -* ]] && CLIP_A="./$CLIP_A"
+    [[ $CLIP_B == -* ]] && CLIP_B="./$CLIP_B"
+    [[ $OUT_FILE == -* ]] && OUT_FILE="./$OUT_FILE"
     SMC_TEST_CMD=(
         "$SMC_BIN"
         --join "$CLIP_A" "$CLIP_B"
@@ -25385,19 +26418,19 @@ smc_experiment_probe_file() {
         fi
         if ! info="$(ffprobe -v error -show_entries \
             stream=index,codec_type,codec_name:format=duration,size \
-            -of default=noprint_wrappers=1 "$file" 2>&1)"; then
+            -of default=noprint_wrappers=1 -- "$file" 2>&1)"; then
             printf 'Status: FFPROBE FAILED\n%s\n' "$info"
             return 1
         fi
         printf 'Status: FFPROBE OK\n%s\n' "$info"
         for kind in v a s t; do
             count="$(ffprobe -v error -select_streams "$kind" \
-                -show_entries stream=index -of csv=p=0 "$file" | \
+                -show_entries stream=index -of csv=p=0 -- "$file" | \
                 awk 'NF {n++} END {print n+0}')"
             printf 'Stream count (%s): %s\n' "$kind" "$count"
         done
         duration="$(ffprobe -v error -show_entries format=duration \
-            -of default=noprint_wrappers=1:nokey=1 "$file" 2>/dev/null || true)"
+            -of default=noprint_wrappers=1:nokey=1 -- "$file" 2>/dev/null || true)"
         total_size="$(wc -c < "$file")"
         printf 'Duration: %s\nFile bytes: %s\n' "${duration:-unknown}" "$total_size"
     } >> "$logfile"
@@ -25508,7 +26541,7 @@ run_smc_cli_experimental_workbench() {
         pause
         return 1
     fi
-    run_dir="$(mktemp -d "$root/RUN_$(date +%Y%m%d_%H%M%S)_XXXXXX")" || return 1
+    run_dir="$(mktemp -d -- "$root/RUN_$(date +%Y%m%d_%H%M%S)_XXXXXX")" || return 1
     OUT_FILE="$run_dir/SMC_JOIN_TEST.mkv"
     report_file="$run_dir/report.txt"
     stdout_file="$run_dir/stdout.txt"
@@ -25563,9 +26596,9 @@ run_smc_cli_experimental_workbench() {
     if smc_experiment_probe_file 'EXPERIMENT OUTPUT' "$OUT_FILE" "$report_file"; then
         # Numerical comparisons are informative, not an automatic seal of
         # quality. More accurate validation needs playback/scene inspection.
-        duration_a="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$CLIP_A" || true)"
-        duration_b="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$CLIP_B" || true)"
-        duration_out="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$OUT_FILE" || true)"
+        duration_a="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$CLIP_A" || true)"
+        duration_b="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$CLIP_B" || true)"
+        duration_out="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$OUT_FILE" || true)"
         if [[ "$duration_a" =~ ^[0-9]+([.][0-9]+)?$ && "$duration_b" =~ ^[0-9]+([.][0-9]+)?$ && "$duration_out" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
             input_sum="$(awk -v a="$duration_a" -v b="$duration_b" 'BEGIN{printf "%.3f", a+b}')"
             printf 'Expected A+B duration: %s seconds\nActual output duration: %s seconds\n' "$input_sum" "$duration_out" >> "$report_file"
@@ -25574,9 +26607,9 @@ run_smc_cli_experimental_workbench() {
                 printf 'DURATION WARNING: %s\n' "$join_note" >> "$report_file"
             fi
         fi
-        sub_a="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$CLIP_A" | awk 'NF{n++} END{print n+0}')"
-        sub_b="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$CLIP_B" | awk 'NF{n++} END{print n+0}')"
-        sub_out="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 "$OUT_FILE" | awk 'NF{n++} END{print n+0}')"
+        sub_a="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 -- "$CLIP_A" | awk 'NF{n++} END{print n+0}')"
+        sub_b="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 -- "$CLIP_B" | awk 'NF{n++} END{print n+0}')"
+        sub_out="$(ffprobe -v error -select_streams s -show_entries stream=index -of csv=p=0 -- "$OUT_FILE" | awk 'NF{n++} END{print n+0}')"
         printf 'Subtitle tracks A/B/output: %s/%s/%s\n' "$sub_a" "$sub_b" "$sub_out" >> "$report_file"
         if (( sub_out < sub_a || sub_out < sub_b )); then
             printf 'SUBTITLE WARNING: Output has fewer tracks than one or both inputs.\n' >> "$report_file"
@@ -25644,7 +26677,7 @@ run_one_file_rekey_tool() {
 	fi
 
 	if normalize_cut_friendly_file "$src" "$REKEY_CRF"; then
-		out="REKEY_$(basename "${src%.*}").mkv"
+		out="REKEY_$(basename -- "${src%.*}").mkv"
 		echo
 		echo -e "${GR} = = > One-File REKEY Completed.${NC}"
 		factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
@@ -25714,6 +26747,7 @@ run_one_file_normalize_to_mkv_tool() {
 
 	shopt -s nullglob nocaseglob
 	sources=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media sources
 	shopt -u nullglob nocaseglob
 
 	local -a filtered=()
@@ -25808,6 +26842,7 @@ run_middle_section_surgery() {
 
     shopt -s nullglob nocaseglob
     vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
     shopt -u nullglob nocaseglob
     for f in "${vids[@]}"; do
         [[ "$f" =~ ^(OEM_|SUBPACKED_) ]] && continue
@@ -25836,7 +26871,7 @@ run_middle_section_surgery() {
         return 1
     fi
     if ! duration="$(ffprobe -v error -show_entries format=duration \
-        -of default=noprint_wrappers=1:nokey=1 "$src" 2>/dev/null)" \
+        -of default=noprint_wrappers=1:nokey=1 -- "$src" 2>/dev/null)" \
         || [[ ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
         echo -e "${REB} = = > Cannot Read Source Duration:${NC} ${YELLOW}$src${NC}"
         pause
@@ -25880,10 +26915,7 @@ run_middle_section_surgery() {
     stem="${src%.*}"
     out="MIDSNIP_${stem}.mkv"
     suffix=1
-    while [[ -e "$out" || -L "$out" ]]; do
-        out="MIDSNIP_${stem}_${suffix}.mkv"
-        ((suffix+=1))
-    done
+    out="$(next_available_output_path "$out")" || return 1
 
     # ====================================================================
     # #MARKER: TRIAGE MIDDLE CUT COMMAND - START
@@ -25921,37 +26953,10 @@ run_middle_section_surgery() {
         return 1
     fi
 
-    # Do not call a successful process launch a verified video. Check there
-    # is a video stream, a readable duration, and reasonable timing change.
-    video_codec="$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name \
-        -of default=noprint_wrappers=1:nokey=1 "$out" 2>/dev/null || true)"
-    out_duration="$(ffprobe -v error -show_entries format=duration \
-        -of default=noprint_wrappers=1:nokey=1 "$out" 2>/dev/null || true)"
-    if [[ -z "$video_codec" || ! "$out_duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-        echo -e "${REB} = = > Verification Incomplete. Output Retained For Inspection:${NC} ${YELLOW}$out${NC}"
-        echo -e "${YE} = = > Original Source Remains Untouched.${NC}"
-        pause
-        return 1
-    fi
-
-    expected="$(awk -v d="$duration" -v s="$start" -v e="$end" \
-        'BEGIN {printf "%.3f", d - (e-s)}')"
-    deviation="$(awk -v a="$out_duration" -v b="$expected" \
-        'BEGIN {x=a-b; if(x<0)x=-x; printf "%.3f", x}')"
-    # Use a bounded tolerance scaled to the removed piece. An unconditional
-    # two-second allowance could falsely approve an entirely uncut video
-    # when the unwanted interval itself is only two seconds long.
-    # Container timestamps may still disagree slightly, so ambiguous results
-    # are retained for inspection rather than declared successful.
-    tolerance="$(awk -v s="$start" -v e="$end"         'BEGIN {t=(e-s)*0.20; if(t<0.15)t=0.15; if(t>0.75)t=0.75; printf "%.3f", t}')"
-    if ! awk -v diff="$deviation" -v tol="$tolerance" \
-        'BEGIN {exit !(diff <= tol)}'; then
-        echo -e "${YE} = = > WARNING: Output Duration Differs From Expected By ${deviation}s.${NC}"
-        echo -e "${YE} = = > Output Retained, Not Automatically Approved: ${out}${NC}"
-        echo -e "${YE} = = > Original Source Remains Untouched.${NC}"
-        pause
-        return 1
-    fi
+    # The common SmartCut guard has checked container, streams and actual
+    # A/V timing. Do not repeat a subtitle-influenced container duration gate.
+    expected="$SMARTCUT_VERIFIED_EXPECTED"
+    out_duration="$SMARTCUT_VERIFIED_ACTUAL"
 
     if (( retain_removed )) && ! smartcut_retain_removed "$src" "$out" "$cut_args"; then
         rm -f -- "$out"
@@ -25999,6 +27004,7 @@ run_tip_snip() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
 	shopt -u nullglob nocaseglob
 
 	for f in "${vids[@]}"; do
@@ -26063,9 +27069,9 @@ run_tip_snip() {
 
 	for src in "${targets[@]}"; do
 		duration="$(ffprobe -v error -show_entries format=duration \
-			-of default=noprint_wrappers=1:nokey=1 "$src" 2>/dev/null || true)"
+			-of default=noprint_wrappers=1:nokey=1 -- "$src" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done) || true)"
 
-		if [[ -z "${duration:-}" ]]; then
+		if [[ ! "${duration:-}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
 			echo -e "${REB} = = > Could Not Read Duration:${NC} ${YELLOW}$src${NC}"
 			((fail_count+=1)) || :
 			continue
@@ -26077,9 +27083,9 @@ run_tip_snip() {
 			continue
 		fi
 
-		out="TIPSNIP_$(basename "${src%.*}").mkv"
+		out="TIPSNIP_$(basename -- "${src%.*}").mkv"
 
-		if [[ -e "$out" || -L "$out" ]]; then
+		if factory_occupied "$out"; then
 			echo -e "${YE} = = > Output Exists, Skipping:${NC} ${YELLOW}$out${NC}"
 			((fail_count+=1)) || :
 			continue
@@ -26116,7 +27122,7 @@ run_tip_snip() {
 # #MARKER: TRIAGE TAIL TUCK
 # =========================
 run_tail_tuck() {
-	local trim_amount
+	local trim_amount trim_mode
 	local duration
 	local end_time
 	local src
@@ -26130,6 +27136,7 @@ run_tail_tuck() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
 	shopt -u nullglob nocaseglob
 
 	for f in "${vids[@]}"; do
@@ -26167,21 +27174,45 @@ run_tail_tuck() {
 	echo -e "${YE} = = > Best On REKEY / Keyframe-Friendly Sources.${NC}"
 	echo
 
-	prompt_read " = = > Enter Tail Tuck Amount To Remove (seconds or HH:MM:SS | 0.=cancel): " trim_amount
+    echo -e "${CYAN}     1) ${YELLOW}Remove A Specified Duration From The End${NC}"
+    echo -e "${CYAN}     2) ${YELLOW}Remove Everything After A Specified Playback Time${NC}"
+    echo -e "${CYAN}     0.) ${YELLOW}Return${NC}"
+    prompt_menu_choice " = = > Choose [1-2 | 0.=return | Enter=1]: " trim_mode || return 0
+    case "$trim_mode" in
+        ""|1)
+            trim_mode=1
+            prompt_read " = = > Enter Tail Tuck Amount To Remove (seconds or HH:MM:SS | 0.=cancel): " trim_amount
+            ;;
+        2)
+            smc_time_entry_guidance
+            prompt_read " = = > Tail Tuck Start Time [0.=return]: " trim_amount
+            ;;
+        *) return 0 ;;
+    esac
 
 	if is_exit_token "$trim_amount"; then
 		return 0
 	fi
 
+    trim_amount="$(printf '%s\n' "$trim_amount" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    if [[ "$trim_mode" == 2 && ! "$trim_amount" =~ ^([0-9]+([.][0-9]+)?|[0-9]+:[0-9]+(:[0-9]+)?([.][0-9]+)?)$ ]]; then
+        echo -e "${REB} = = > Invalid Time Entry.${NC}"
+        pause
+        return 0
+    fi
 	trim_amount="$(to_seconds "$trim_amount" 2>/dev/null || true)"
-	if [[ -z "${trim_amount:-}" ]]; then
+	if [[ ! "$trim_amount" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! LC_ALL=C awk -v t="$trim_amount" 'BEGIN{exit !(t>0)}'; then
 		echo -e "${REB} = = > Invalid Time Entry.${NC}"
 		pause
 		return 0
 	fi
 
 	echo
-	echo -e "${CYAN} = = > Trim Amount:${NC} ${YELLOW}${trim_amount}s${NC}"
+	if [[ "$trim_mode" == 2 ]]; then
+        echo -e "${CYAN} = = > Tail Tuck Start:${NC} ${YELLOW}${trim_amount}s${NC}"
+    else
+        echo -e "${CYAN} = = > Trim Amount:${NC} ${YELLOW}${trim_amount}s${NC}"
+    fi
 	echo -e "${CYAN} = = > Files To Process:${NC} ${YELLOW}${#targets[@]}${NC}"
 	echo
 
@@ -26193,26 +27224,31 @@ run_tail_tuck() {
 	fi
 
 	for src in "${targets[@]}"; do
-		duration="$(ffprobe -v error -show_entries format=duration \
-			-of default=noprint_wrappers=1:nokey=1 "$src" 2>/dev/null || true)"
+        local tail_timing
+        if ! tail_timing="$(smartcut_timing_scan "$src")" ||
+           ! duration="$(smartcut_timing_evidence runtime "$tail_timing")"; then
+            echo -e "${YE} = = > A/V Timing Unverified; Using Container For Planning Only:${NC} ${YELLOW}$src${NC}"
+            [[ -n "$tail_timing" ]] || tail_timing='{}'
+            duration="$(get_file_duration_seconds "$src" || true)"
+            if [[ ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                ((fail_count+=1)) || :
+                continue
+            fi
+        fi
+        if [[ "$trim_mode" == 2 ]]; then
+            end_time="$trim_amount"
+        else
+            end_time="$(LC_ALL=C awk -v d="$duration" -v t="$trim_amount" 'BEGIN{printf "%.6f",d-t}')"
+        fi
+        if ! LC_ALL=C awk -v e="$end_time" -v d="$duration" 'BEGIN{exit !(e>0 && e<d)}'; then
+            echo -e "${REB} = = > Tail Tuck Outside Valid Playback Range:${NC} ${YELLOW}$src${NC}"
+            ((fail_count+=1)) || :
+            continue
+        fi
 
-		if [[ -z "${duration:-}" ]]; then
-			echo -e "${REB} = = > Could Not Read Duration:${NC} ${YELLOW}$src${NC}"
-			((fail_count+=1)) || :
-			continue
-		fi
+		out="TAILTUCK_$(basename -- "${src%.*}").mkv"
 
-		end_time="$(fsub "$duration" "$trim_amount")"
-
-		if [[ -z "${end_time:-}" ]] || ! awk -v e="$end_time" 'BEGIN { exit (e > 0 ? 0 : 1) }'; then
-			echo -e "${REB} = = > Tail Tuck Amount Too Large:${NC} ${YELLOW}$src${NC}"
-			((fail_count+=1)) || :
-			continue
-		fi
-
-		out="TAILTUCK_$(basename "${src%.*}").mkv"
-
-		if [[ -e "$out" || -L "$out" ]]; then
+		if factory_occupied "$out"; then
 			echo -e "${YE} = = > Output Exists, Skipping:${NC} ${YELLOW}$out${NC}"
 			((fail_count+=1)) || :
 			continue
@@ -26229,7 +27265,7 @@ run_tail_tuck() {
 		echo -e "${CYAN} = = > Tail Tuck Cut Plan:${NC} ${YELLOW}$cut_args${NC}"
 		smc_explain_cut_plan "$cut_args"
 
-		if run_smartcut_colored "$src" "$out" "$cut_args"; then
+		if run_smartcut_colored "$src" "$out" "$cut_args" --cut "$tail_timing"; then
 			echo -e "${GR} = = > Tail Tuck Completed:${NC} ${GREEN}$out${NC}"
 			((ok_count+=1)) || :
 		else
@@ -26263,6 +27299,7 @@ run_tip_and_tail() {
 
 	shopt -s nullglob nocaseglob
 	vids=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media vids
 	shopt -u nullglob nocaseglob
 
 	for f in "${vids[@]}"; do
@@ -26346,9 +27383,9 @@ run_tip_and_tail() {
 
 	for src in "${targets[@]}"; do
 		duration="$(ffprobe -v error -show_entries format=duration \
-			-of default=noprint_wrappers=1:nokey=1 "$src" 2>/dev/null || true)"
+			-of default=noprint_wrappers=1:nokey=1 -- "$src" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done) || true)"
 
-		if [[ -z "${duration:-}" ]]; then
+		if [[ ! "${duration:-}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
 			echo -e "${REB} = = > Could Not Read Duration:${NC} ${YELLOW}$src${NC}"
 			((fail_count+=1)) || :
 			continue
@@ -26361,9 +27398,9 @@ run_tip_and_tail() {
 			continue
 		fi
 
-		out="TIPSNIP_TAILTUCK_$(basename "${src%.*}").mkv"
+		out="TIPSNIP_TAILTUCK_$(basename -- "${src%.*}").mkv"
 
-		if [[ -e "$out" || -L "$out" ]]; then
+		if factory_occupied "$out"; then
 			echo -e "${YE} = = > Output Exists, Skipping:${NC} ${YELLOW}$out${NC}"
 			((fail_count+=1)) || :
 			continue
@@ -26393,24 +27430,22 @@ run_tip_and_tail() {
 }
 
 compare_two_files() {
-	local a b
-	if ! pick_file a "COMPARE FILE A"; then return 0; fi
-	if ! pick_file b "COMPARE FILE B"; then return 0; fi
-	clear
-	echo -e "${CYAN}================================================${NC}"
-	echo -e "${CYAN}              AUDLAB BEFORE / AFTER COMPARE     ${NC}"
-	echo -e "${CYAN}================================================${NC}"
-	echo
-	echo -e "${CYAN} = = > FILE A:${NC} ${GREEN}$a${NC}"
-	audlab_truth_compact "$a" | awk -F'|' -v CYAN="$CYAN" -v GREEN="$GREEN" -v YELLOW="$YELLOW" -v WHITE="$WHITE" -v NC="$NC" '{printf "%s     duration=%s%s %ssize=%s%s %svideo=%s%s %saudio=%s%s %ssubs=%s%s %svcodec=%s%s %sacodec=%s%s %spix=%s%s %sres=%s%s\n", WHITE,YELLOW,$1,WHITE,YELLOW,$2,WHITE,GREEN,$3,WHITE,GREEN,$4,WHITE,GREEN,$5,WHITE,GREEN,$6,WHITE,GREEN,$7,WHITE,GREEN,$8,WHITE,GREEN,$9}'
-	echo
-	echo -e "${CYAN} = = > FILE B:${NC} ${GREEN}$b${NC}"
-	audlab_truth_compact "$b" | awk -F'|' -v CYAN="$CYAN" -v GREEN="$GREEN" -v YELLOW="$YELLOW" -v WHITE="$WHITE" -v NC="$NC" '{printf "%s     duration=%s%s %ssize=%s%s %svideo=%s%s %saudio=%s%s %ssubs=%s%s %svcodec=%s%s %sacodec=%s%s %spix=%s%s %sres=%s%s\n", WHITE,YELLOW,$1,WHITE,YELLOW,$2,WHITE,GREEN,$3,WHITE,GREEN,$4,WHITE,GREEN,$5,WHITE,GREEN,$6,WHITE,GREEN,$7,WHITE,GREEN,$8,WHITE,GREEN,$9}'
-	audlab_log_compare "MANUAL_COMPARE" "$a" "$b" "manual_compare"
-	echo
-	echo -e "${GR} = = > Compare logged to:${NC} ${GREEN}$AUDLAB_LOG${NC}"
-	echo
-	pause
+    local a b file summary
+    media_pick_video_file a "COMPARE FILE A (SOURCE)" || return 0
+    media_pick_video_file b "COMPARE FILE B (PRODUCT)" || return 0
+    clear
+    echo -e "${CYAN} = = > AUDLAB BEFORE / AFTER COMPARE | Read Only${NC}"
+    for file in "$a" "$b"; do
+        factory_filename_line "${CYAN} = = > File ${NC}" "$file"
+        if summary=$(ffprobe -v error -show_entries format=duration,size:stream=index,codec_type,codec_name,width,height,pix_fmt -of compact=p=0 -- "$file" 2>/dev/null); then
+            printf '%s%s%s\n' "$BW" "$summary" "$NC"
+        else
+            echo -e "${YE} = = > Inventory incomplete. Check the source.${NC}"
+        fi
+    done
+    media_truth_packet_diagnostic "$a" full "$b" || :
+    pause
+    return 0
 }
 
 run_tip_tail_surgery_menu() {
@@ -26552,6 +27587,11 @@ run_probes_menu() {
 			return 0
 		fi
 
+    case "$probes_choice" in
+        1) factory_require_tools "File comparison" python3 ffprobe timeout sort || continue ;;
+        2) factory_require_tools "Keyframe probe" ffprobe awk sed grep || continue ;;
+        3|6) factory_require_tools "Media analysis or rekey" python3 awk sed grep ffmpeg ffprobe timeout || continue ;;
+    esac
 		case "$probes_choice" in
 			1)
 				compare_two_files
@@ -26630,6 +27670,12 @@ while true; do
 			return 0
 		fi
 
+    case "$util_choice" in
+        2) factory_require_tools "Video Rescue" python3 awk sed grep ffmpeg ffprobe timeout || continue ;;
+        4|6) factory_require_tools "Preferences" awk sed grep || continue ;;
+        5) factory_require_tools "Clip and join" python3 awk sed grep ffmpeg ffprobe || continue ;;
+        7) factory_require_tools "Archival Array" python3 awk sed grep ffmpeg ffprobe || continue ;;
+    esac
 		case "$util_choice" in
 			1)
 				run_audio_triage_menu
@@ -26662,6 +27708,7 @@ while true; do
 
 normalize_to_mkv() {
 	local file="$1"
+    factory_media_input "$file" || return 1
 	local ext base out final tmpdir actual
 
 	ext="${file##*.}"
@@ -26688,12 +27735,12 @@ normalize_to_mkv() {
 		if command -v mkvpropedit >/dev/null 2>&1; then
 			echo -e "${CYAN} = = > Applying Playback Defaults (In-Place): $file${NC}" >&2
 
-			mkvpropedit "$file" \
+			factory_mkvpropedit "$file" \
 				--edit track:a1 --set flag-default=1 \
 				--edit track:a1 --set language=eng \
 				>/dev/null 2>&1 || true
 
-			mkvpropedit "$file" \
+			factory_mkvpropedit "$file" \
 				--edit track:s1 --set flag-default=0 \
 				>/dev/null 2>&1 || true
 		fi
@@ -26704,7 +27751,7 @@ normalize_to_mkv() {
 
 	if [[ "${file,,}" == *.mkv ]]; then
         out="$(next_available_output_path "$out" "$file")" || return 1
-    elif [[ -e "$out" || -L "$out" ]]; then
+    elif factory_occupied "$out"; then
         echo -e "${YE} = = > Existing MKV Destination; Refusing Overwrite:${NC} ${YELLOW}$out${NC}" >&2
         return 1
     fi
@@ -26726,7 +27773,7 @@ normalize_to_mkv() {
 	# FACTORY FLOOR NOTE:
 	# Sometimes the video is innocent and the container paperwork is guilty.
 	# This is the clipboard-straightening desk before anyone fires up the welder.
-	if run_with_progress "Normalize Tier 1 Stream-Copy: $(basename "$file")" \
+	if run_with_progress "Normalize Tier 1 Stream-Copy: $(basename -- "$file")" \
 		ffmpeg -hide_banner -loglevel error -nostdin -y \
 			-fflags +genpts+discardcorrupt \
 			-err_detect ignore_err \
@@ -26738,7 +27785,7 @@ normalize_to_mkv() {
 			-metadata:s:a:0 language=eng \
 			"$out"; then
 
-		if media_verify_output "$file" "$out" && ln -T -- "$out" "$final"; then
+		if media_verify_output "$file" "$out" && factory_publish "$out" "$final"; then
 			echo -e "${GR} = = > Normalize Tier 1 Passed.${NC}" >&2
 			rm -f -- "$out"; rmdir -- "$tmpdir"
             printf '%s\n' "$final"
@@ -26755,7 +27802,7 @@ normalize_to_mkv() {
 	# Helps legacy containers that lack sane PTS/DTS timing.
 	# Still tries to avoid re-encoding.
 	# ============================================================
-	if run_with_progress "Normalize Tier 2 GenPTS Copy: $(basename "$file")" \
+	if run_with_progress "Normalize Tier 2 GenPTS Copy: $(basename -- "$file")" \
 		ffmpeg -hide_banner -loglevel error -nostdin -y \
 			-fflags +genpts \
 			-fflags +genpts+discardcorrupt \
@@ -26768,7 +27815,7 @@ normalize_to_mkv() {
 			-metadata:s:a:0 language=eng \
 			"$out"; then
 
-		if media_verify_output "$file" "$out" && ln -T -- "$out" "$final"; then
+		if media_verify_output "$file" "$out" && factory_publish "$out" "$final"; then
 			echo -e "${GR} = = > Normalize Tier 2 Passed.${NC}" >&2
 			rm -f -- "$out"; rmdir -- "$tmpdir"
             printf '%s\n' "$final"
@@ -26787,7 +27834,7 @@ normalize_to_mkv() {
 	# - audio becomes clean AAC
 	# - container becomes MKV
 	# ============================================================
-	if run_with_progress "Normalize Tier 3 Copy Video + AAC Audio: $(basename "$file")" \
+	if run_with_progress "Normalize Tier 3 Copy Video + AAC Audio: $(basename -- "$file")" \
 		ffmpeg -hide_banner -loglevel error -nostdin -y \
 			-fflags +genpts \
 			-i "$file" \
@@ -26800,7 +27847,7 @@ normalize_to_mkv() {
 			-metadata:s:a:0 language=eng \
 			"$out"; then
 
-		if media_verify_output "$file" "$out" && ln -T -- "$out" "$final"; then
+		if media_verify_output "$file" "$out" && factory_publish "$out" "$final"; then
 			echo -e "${GR} = = > Normalize Tier 3 Passed.${NC}" >&2
 			rm -f -- "$out"; rmdir -- "$tmpdir"
             printf '%s\n' "$final"
@@ -26819,7 +27866,7 @@ normalize_to_mkv() {
 	# - no forced 1-second GOP machinery because smartcut is sooo good
 	# - intended as rescue normalization, not precision cutting prep because smartcut is that good
 	# ============================================================
-	if run_with_progress "Normalize Tier 4 Fast Full Rebuild: $(basename "$file")" \
+	if run_with_progress "Normalize Tier 4 Fast Full Rebuild: $(basename -- "$file")" \
 		ffmpeg -hide_banner -loglevel error -nostdin -y \
 			-fflags +genpts \
 			-i "$file" \
@@ -26832,7 +27879,7 @@ normalize_to_mkv() {
 			-metadata:s:a:0 language=eng \
 			"$out"; then
 
-		if media_verify_output "$file" "$out" && ln -T -- "$out" "$final"; then
+		if media_verify_output "$file" "$out" && factory_publish "$out" "$final"; then
 			echo -e "${GR} = = > Normalize Tier 4 Passed.${NC}" >&2
 			rm -f -- "$out"; rmdir -- "$tmpdir"
             printf '%s\n' "$final"
@@ -26851,13 +27898,14 @@ keyframe_interval() {
 
     ffprobe -loglevel error -select_streams v \
     -show_entries frame=pkt_pts_time,key_frame \
-    -of csv "$file" | \
+    -of csv -- "$file" | \
     awk -F',' '$3==1 {print $2}' | \
     awk 'NR>1{print $1-prev} {prev=$1}' | \
     awk '{sum+=$1; count++} END {if(count>0) print sum/count; else print 999}'
 }
 
 rebuild_if_needed() {
+    factory_require_tools "rebuild if needed" bc || return 1
 	local file="$1"
 	local interval fps fps_calc out
 
@@ -26878,7 +27926,7 @@ rebuild_if_needed() {
 
 	fps=$(ffprobe -v error -select_streams v:0 \
 		-show_entries stream=r_frame_rate \
-		-of default=noprint_wrappers=1:nokey=1 "$file")
+		-of default=noprint_wrappers=1:nokey=1 -- "$file")
 
 	if [[ -z "$fps" ]]; then
 		echo -e "${RE} = = > FPS Detection Failed. Using Original.${NC}" >&2
@@ -26888,9 +27936,10 @@ rebuild_if_needed() {
 
 	fps_calc=$(echo "$fps" | awk -F'/' '{printf "%.0f", $1/$2}')
 	out="${file%.mkv}_rebuilt.mkv"
+    factory_require_vacant "$out" || { echo "$file"; return 0; }
 
-	if run_with_progress "Rebuilding GOP Precision: $(basename "$file")" \
-		ffmpeg -hide_banner -loglevel error -nostdin -y -i "$file" \
+	if run_with_progress "Rebuilding GOP Precision: $(basename -- "$file")" \
+		ffmpeg -hide_banner -loglevel error -nostdin -n -i "$file" \
 			-c:v libx264 -preset medium -crf "$REKEY_CRF" \
 			-g "$fps_calc" -keyint_min "$fps_calc" \
 			-sc_threshold 0 \
@@ -26944,11 +27993,11 @@ already_outro_processed() {
 	[[ -f "$OUTRO_MAP" ]] || return 1
 
 	canon="$(canonical_factory_path "$target")"
-	base="$(basename "$target")"
+	base="$(basename -- "$target")"
 
 	awk -F',' -v t="$target" -v c="$canon" -v b="$base" '
 		NR == 1 { next }
-		$1 == t || $1 == c || $1 == b {
+		($1 == t || $1 == c || $1 == b) && $2 ~ /^[0-9]+([.][0-9]+)?$/ && ($3 == "end" || ($3 ~ /^[0-9]+([.][0-9]+)?$/ && $2+0>0 && $3+0>$2+0)) {
 			found=1
 			exit
 		}
@@ -26963,11 +28012,11 @@ already_processed() {
 	[[ -f "$INTRO_MAP" ]] || return 1
 
 	canon="$(canonical_factory_path "$target")"
-	base="$(basename "$target")"
+	base="$(basename -- "$target")"
 
 	awk -F',' -v t="$target" -v c="$canon" -v b="$base" '
 		NR == 1 { next }
-		$1 == t || $1 == c || $1 == b {
+		($1 == t || $1 == c || $1 == b) && $2 ~ /^[0-9]+([.][0-9]+)?$/ && ($3 ~ /^[0-9]+([.][0-9]+)?$/ && ($3+0 > $2+0 || ($2+0==0 && $3+0==0))) {
 			found=1
 			exit
 		}
@@ -26984,7 +28033,7 @@ probe_keyframe_suitability() {
     -skip_frame nokey \
     -show_frames \
     -show_entries frame=best_effort_timestamp_time \
-    -of default=nw=1:nk=1 "$file" 2>/dev/null \
+    -of default=nw=1:nk=1 -- "$file" 2>/dev/null \
   | awk '
       NF {
         k=$1+0
@@ -27025,7 +28074,7 @@ probe_keyframe_suitability() {
   verdict="$(echo "$result" | awk -F'=' '/^verdict=/{print $2}')"
 
   echo -e "${CYAN} = = > Keyframe Suitability Check${NC}"
-  factory_filename_line "${CYAN} = = > File:${NC} " "$(basename "$file")"
+  factory_filename_line "${CYAN} = = > File:${NC} " "$(basename -- "$file")"
   echo -e "${CYAN} = = > Keyframes:${NC} ${keyframes:-0}"
   echo -e "${CYAN} = = > Avg gap:${NC} ${avg_gap:-NA}s"
   echo -e "${CYAN} = = > Max gap:${NC} ${max_gap:-NA}s"
@@ -27083,7 +28132,7 @@ run_keyframe_suitability_check() {
 	done
 
 	echo
-	echo -e "${YELLOW} = = > Select File Number (or 0 to cancel): ${NC}"
+	echo -e "${YELLOW} = = > Select File Number (or 0. to cancel): ${NC}"
 	read -r choice
 
 	if is_exit_token "$choice"; then
@@ -27112,7 +28161,7 @@ run_keyframe_suitability_check() {
 	# - Do NOT call get_keyframe_verdict() again afterward.
 	# - probe_keyframe_suitability already prints the verdict block.
 	# ========================================================
-	if run_with_progress "Probing keyframe cut-friendliness: $(basename "$selected")" \
+	if run_with_progress "Probing keyframe cut-friendliness: $(basename -- "$selected")" \
 		probe_keyframe_suitability "$selected"; then
 		:
 	else
@@ -27146,7 +28195,7 @@ is_cut_friendly_rekey_file() {
 
     is_valid_video_file "$f" || return 1
 
-    echo -e "${CYAN} = = > Validating REKEY Cut-Friendliness:${NC} $(basename "$f")" >&2
+    echo -e "${CYAN} = = > Validating REKEY Cut-Friendliness:${NC} $(basename -- "$f")" >&2
 
     verdict="$(get_keyframe_verdict "$f" 2>/dev/null || true)"
 
@@ -27175,7 +28224,7 @@ get_keyframe_verdict() {
         -skip_frame nokey \
         -show_frames \
         -show_entries frame=best_effort_timestamp_time \
-        -of default=nw=1:nk=1 "$file" 2>/dev/null \
+        -of default=nw=1:nk=1 -- "$file" 2>/dev/null \
     | awk '
         NF {
             k=$1+0
@@ -27207,7 +28256,8 @@ rebuild_cut_friendly_source() {
     local out fps fps_calc
     local old_int_trap old_term_trap
 
-    out="REKEY_$(basename "${in%.*}").mkv"
+    out="REKEY_$(basename -- "${in%.*}").mkv"
+    factory_media_input "$in" || return 1
 
     if is_valid_video_file "$out"; then
         echo -e "${YELLOW} = = > Rebuilt Source Already Exists: $out${NC}" >&2
@@ -27215,14 +28265,11 @@ rebuild_cut_friendly_source() {
         return 0
     fi
 
-    if [[ -f "$out" ]]; then
-        echo -e "${YELLOW} = = > Existing Rebuilt File Is Invalid. Removing Stale File:${NC} $out" >&2
-        rm -f "$out"
-    fi
+    factory_require_vacant "$out" || return 1
 
     fps=$(ffprobe -v error -select_streams v:0 \
         -show_entries stream=r_frame_rate \
-        -of default=noprint_wrappers=1:nokey=1 "$in" 2>/dev/null)
+        -of default=noprint_wrappers=1:nokey=1 -- "$in" 2>/dev/null)
 
     fps_calc=$(echo "$fps" | awk -F'/' '{if ($2>0) printf "%.0f", $1/$2}')
     [[ -z "$fps_calc" ]] && fps_calc=24
@@ -27234,10 +28281,10 @@ rebuild_cut_friendly_source() {
     old_term_trap="$(trap -p TERM || true)"
 
     # During This Rebuild Only, Ctrl+C / TERM Should Delete Partial REKEY Output.
-    trap 'echo -e "\n${RE} = = > Rebuild Interrupted. Removing Incomplete File:${NC} $out" >&2; rm -f "$out"; return 130' INT TERM
+    trap 'echo -e "\n${RE} = = > Rebuild Interrupted. Removing Incomplete File:${NC} $out" >&2; rm -f -- "$out"; return 130' INT TERM
 
-    if run_with_progress "Rebuilding Source: $(basename "$in")" \
-        ffmpeg -hide_banner -loglevel error -nostdin -y -i "$in" \
+    if run_with_progress "Rebuilding Source: $(basename -- "$in")" \
+        ffmpeg -hide_banner -loglevel error -nostdin -n -i "$in" \
         -c:v libx264 -preset medium -crf 18 \
         -g "$fps_calc" -keyint_min "$fps_calc" \
         -sc_threshold 0 \
@@ -27280,7 +28327,7 @@ rebuild_cut_friendly_source() {
             trap - TERM
         fi
 
-        rm -f "$out"
+        rm -f -- "$out"
 
         if [[ "$rebuild_status" -eq 130 ]]; then
             echo -e "${YELLOW} = = > Rebuild Canceled By User:${NC} $in" >&2
@@ -27295,6 +28342,7 @@ rebuild_cut_friendly_source() {
 #  OLD ASS TEMPLATE BUILDER
 
 create_template() {
+    factory_require_tools "create template" bc || return 1
 
 # old ways now it is smc
 
@@ -27321,6 +28369,7 @@ create_template() {
 
 	shopt -s nullglob nocaseglob
 	local -a template_sources=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media template_sources
 	shopt -u nullglob nocaseglob
 
 	local -a filtered_sources=()
@@ -27521,7 +28570,7 @@ create_template() {
     # - Safe Because Script Runs In Controlled Working Directory
     #
     template_tmpdir="_template_builder_tmp"
-    mkdir -p "$template_tmpdir"
+    mkdir -p -- "$template_tmpdir"
 
     temp_cut="$template_tmpdir/temp_cut.mkv"
 
@@ -27546,12 +28595,12 @@ create_template() {
     cut_dur="$(echo "$end - $start" | bc)"
 
 	src_dur=$(ffprobe -v error -show_entries format=duration \
-	  -of default=noprint_wrappers=1:nokey=1 "$src" 2>/dev/null || true)
+	  -of default=noprint_wrappers=1:nokey=1 -- "$src" 2>/dev/null || true)
 	echo -e "${CYAN} = = > Source duration:${NC} ${src_dur:-UNKNOWN}s"
 
     echo -e "${CYAN} = = > Cut start: $start | end: $end | duration: $cut_dur${NC}"
 
-    if run_with_progress "Cutting template segment: $(basename "$src")" \
+    if run_with_progress "Cutting template segment: $(basename -- "$src")" \
       ffmpeg -hide_banner -loglevel error -nostdin -y \
       -i "$src" \
       -map 0:v:0 -map "0:a?" \
@@ -27563,22 +28612,22 @@ create_template() {
         :
     else
         echo -e "${REB} = = > Template Cut Failed.${NC}"
-        rm -f "$temp_cut"
+        rm -f -- "$temp_cut"
         rmdir "$template_tmpdir" 2>/dev/null || true
         return 1
     fi
 
 	# Debug: verify actual duration of temp cut
 	temp_dur=$(ffprobe -v error -show_entries format=duration \
-	  -of default=noprint_wrappers=1:nokey=1 "$temp_cut")
+	  -of default=noprint_wrappers=1:nokey=1 -- "$temp_cut")
 
 	temp_video_dur=$(ffprobe -v error -select_streams v:0 \
 	  -show_entries stream=duration \
-	  -of default=noprint_wrappers=1:nokey=1 "$temp_cut" 2>/dev/null || true)
+	  -of default=noprint_wrappers=1:nokey=1 -- "$temp_cut" 2>/dev/null || true)
 
 	temp_audio_dur=$(ffprobe -v error -select_streams a:0 \
 	  -show_entries stream=duration \
-	  -of default=noprint_wrappers=1:nokey=1 "$temp_cut" 2>/dev/null || true)
+	  -of default=noprint_wrappers=1:nokey=1 -- "$temp_cut" 2>/dev/null || true)
 
 	echo -e "${YELLOW} = = > Temp cut format duration:${NC} ${temp_dur}s"
 #	echo -e "${YELLOW} = = > Temp cut video duration:${NC} ${temp_video_dur:-NA}s"
@@ -27586,7 +28635,7 @@ create_template() {
 
     fps=$(ffprobe -v error -select_streams v:0 \
         -show_entries stream=r_frame_rate \
-        -of default=noprint_wrappers=1:nokey=1 "$temp_cut")
+        -of default=noprint_wrappers=1:nokey=1 -- "$temp_cut")
 
     fps_calc=$(echo "$fps" | awk -F'/' '{if ($2>0) printf "%.0f", $1/$2}')
     [[ -z "$fps_calc" ]] && fps_calc=24
@@ -27606,29 +28655,19 @@ create_template() {
     ext="mkv"
     index=0
 
-    while :; do
-        if [[ $index -eq 0 ]]; then
-            candidate="$INTRO_TEMPLATE_DIR/${base_name}.${ext}"
-        else
-            candidate="$INTRO_TEMPLATE_DIR/${base_name}_${index}.${ext}"
-        fi
-
-        echo "DEBUG: Checking Candidate=$candidate exists? $( [[ -f "$candidate" ]] && echo YES || echo NO )"
-        [[ ! -f "$candidate" ]] && break
-        index=$((index + 1))
-    done
+    candidate="$(next_available_output_path "$INTRO_TEMPLATE_DIR/${base_name}.${ext}")" || return 1
 # -------------------------------------------------------------------------------
-    ffmpeg -hide_banner -loglevel error -nostdin -y -i "$temp_cut" \
+    ffmpeg -hide_banner -loglevel error -nostdin -n -i "$temp_cut" \
             -c:v libx264 -preset medium \
             -g "$fps_calc" -keyint_min "$fps_calc" \
             -sc_threshold 0 \
-            -c:a copy "$candidate"
+            -c:a copy "$candidate" || return 1
 
     # =================================================
     # #MARKER: TEMPLATE TEMP CLEANUP
     # =================================================
     # Remove Temp Cut File
-    rm -f "$temp_cut"
+    rm -f -- "$temp_cut"
 
     # Attempt To Remove Temp Directory If Empty
     # (Won't Error If Something Else Exists Inside)
@@ -28027,10 +29066,11 @@ normalize_cut_friendly_file() {
 	if [[ -n "$out_override" ]]; then
 		out="$out_override"
 	else
-		out="REKEY_$(basename "${in%.*}").mkv"
+		out="REKEY_$(basename -- "${in%.*}").mkv"
 	fi
 
 	# Skip only if existing rebuilt file is actually valid/readable.
+    factory_media_input "$in" || return 1
 	if [[ -e "$out" ]] && media_verify_output "$in" "$out"; then
 		if (( quiet_progress == 0 )); then
 			echo -e "${YELLOW} = = > Skip Existing Rebuilt File:${NC} ${GREEN}$out${NC}"
@@ -28039,20 +29079,11 @@ normalize_cut_friendly_file() {
 	fi
 
 	# If a stale/corrupt partial file exists, remove it before rebuilding.
-	if [[ -e "$out" || -L "$out" ]]; then
-        if is_valid_video_file "$out" || [[ -L "$out" || ! -f "$out" ]]; then
-            echo -e "${REB} = = > Existing REKEY Destination Does Not Match Source; Preserved:${NC} ${YELLOW}$out${NC}" >&2
-            return 1
-        fi
-		if (( quiet_progress == 0 )); then
-			echo -e "${YELLOW} = = > Existing Rebuilt File Is Invalid. Removing Stale File:${NC} ${GREEN}$out${NC}"
-		fi
-		rm -f "$out"
-	fi
+    factory_require_vacant "$out" || return 1
 
 	factory_notice_mkv_data_exclusion "$in"
 	fps="$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate \
-		-of default=nokey=1:noprint_wrappers=1 "$in")"
+		-of default=nokey=1:noprint_wrappers=1 -- "$in")"
 
 	if [[ -z "$fps" || "$fps" == "0/0" ]]; then
 		fps_calc=24
@@ -28091,8 +29122,8 @@ normalize_cut_friendly_file() {
 		# FORCE yuv420p here so REKEY outputs stay broadly compatible
 		# with ordinary player and hardware-decode paths.
 		# ========================================================
-		if run_with_progress "Batch Normalize: $(basename "$in")" \
-			ffmpeg -nostdin -y -hide_banner -nostats -loglevel error \
+		if run_with_progress "Batch Normalize: $(basename -- "$in")" \
+			ffmpeg -nostdin -n -hide_banner -nostats -loglevel error \
 				-i "$in" \
 				-map 0 -map '-0:d?' -c:t copy \
 				-c:v libx264 -preset medium -crf "$rekey_crf" \
@@ -28106,7 +29137,7 @@ normalize_cut_friendly_file() {
 			return 0
 		else
 			echo -e "${REB} = = > Normalize Failed:${NC} ${GREEN}$in${NC}"
-			rm -f "$out"
+			rm -f -- "$out"
 			return 1
 		fi
 	fi
@@ -28124,7 +29155,7 @@ normalize_cut_friendly_file() {
 	# FORCE yuv420p here too, so throughput mode does not drift
 	# away from the normal visible path.
 	# ========================================================
-	if ffmpeg -nostdin -y -hide_banner -nostats -loglevel error \
+	if ffmpeg -nostdin -n -hide_banner -nostats -loglevel error \
 		-i "$in" \
 		-map 0 -map '-0:d?' -c:t copy \
 		-c:v libx264 -preset medium -crf "$rekey_crf" \
@@ -28136,7 +29167,7 @@ normalize_cut_friendly_file() {
 		"$out" && media_verify_output "$in" "$out"; then
 		return 0
 	else
-		rm -f "$out"
+		rm -f -- "$out"
 		return 1
 	fi
 }
@@ -28168,6 +29199,7 @@ run_custom_cut() {
 
     shopt -s nullglob nocaseglob
     local -a custom_sources=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
+    factory_filter_media custom_sources
     shopt -u nullglob nocaseglob
 
     local -a filtered_sources=()
@@ -28277,16 +29309,7 @@ run_custom_cut() {
     local index=0
     local candidate=""
 
-    while :; do
-        if [[ $index -eq 0 ]]; then
-            candidate="${base_name}.${ext}"
-        else
-            candidate="${base_name}_${index}.${ext}"
-        fi
-
-        [[ ! -e "$candidate" && ! -L "$candidate" ]] && break
-        index=$((index + 1))
-    done
+    candidate="$(next_available_output_path "${base_name}.${ext}")" || return 1
 
     if [[ "$cut_engine" == smartcut ]]; then
         if ! resolve_smc_bin; then
@@ -28313,7 +29336,7 @@ run_custom_cut() {
 
 
     src_dur=$(ffprobe -v error -show_entries format=duration \
-      -of default=noprint_wrappers=1:nokey=1 "$src" 2>/dev/null || true)
+      -of default=noprint_wrappers=1:nokey=1 -- "$src" 2>/dev/null || true)
     echo -e "${CYAN} = = > Source Duration:${NC} ${BW}${src_dur:-UNKNOWN}s${NC}"
     echo -e "${CYAN} = = > Cut Start: $start | End: $end | Duration: $cut_dur${NC}"
 
@@ -28338,7 +29361,7 @@ run_custom_cut() {
     #   If a source subtitle codec cannot be remuxed into MKV, fail safely.
     #
     factory_notice_mkv_data_exclusion "$src"
-    if run_with_progress "Cutting custom clip: $(basename "$src")" \
+    if run_with_progress "Cutting custom clip: $(basename -- "$src")" \
       ffmpeg -hide_banner -loglevel error -nostdin -y \
       -i "$src" -ss "$start" -t "$cut_dur" \
       -map 0:v:0 -map "0:a?" -map "0:s?" -map "0:t?" \
@@ -28350,20 +29373,20 @@ run_custom_cut() {
         :
     else
         echo -e "${REB} = = > Custom Cut Failed.${NC}"
-        rm -f "$temp_cut"
+        rm -f -- "$temp_cut"
         rmdir "$custom_tmpdir" 2>/dev/null || true
         pause
         return 1
     fi
 
     temp_dur=$(ffprobe -v error -show_entries format=duration \
-      -of default=noprint_wrappers=1:nokey=1 "$temp_cut" 2>/dev/null || true)
+      -of default=noprint_wrappers=1:nokey=1 -- "$temp_cut" 2>/dev/null || true)
 
     echo -e "${YELLOW} = = > Temp Cut Format Duration:${NC} ${BW}${temp_dur:-UNKNOWN}s${NC}"
 
     fps=$(ffprobe -v error -select_streams v:0 \
         -show_entries stream=r_frame_rate \
-        -of default=noprint_wrappers=1:nokey=1 "$temp_cut" 2>/dev/null || true)
+        -of default=noprint_wrappers=1:nokey=1 -- "$temp_cut" 2>/dev/null || true)
 
     fps_calc=$(echo "$fps" | awk -F'/' '{if ($2>0) printf "%.0f", $1/$2}')
     [[ -z "$fps_calc" ]] && fps_calc=24
@@ -28385,7 +29408,7 @@ run_custom_cut() {
     fi
 
     # Verify expected subtitle streams before declaring successful output.
-    if ! media_verify_output "$src" "$final_cut" "$cut_dur" 2 first || ! ln -T -- "$final_cut" "$candidate"; then
+    if ! media_verify_output "$src" "$final_cut" "$cut_dur" 2 first || ! factory_publish "$final_cut" "$candidate"; then
         rm -f -- "$final_cut" "$temp_cut"
         rmdir "$custom_tmpdir" 2>/dev/null || true
         pause
@@ -28467,12 +29490,8 @@ restore_OEM_prefix() {
             local idx_empty=0
             local candidate_empty="$done_dir_empty"
 
-            while [[ -e "$candidate_empty" ]]; do
-                ((idx_empty+=1)) || :
-                candidate_empty="${done_dir_empty}_${idx_empty}"
-            done
-
-            mv -- OEM "$candidate_empty"
+            candidate_empty="$(next_available_output_path "$done_dir_empty")" || return 1
+            factory_move OEM "$candidate_empty" || return 1
             echo -e "${CYAN} = = > OEM Folder Empty -> Renamed To '$candidate_empty'${NC}"
         fi
 
@@ -28492,11 +29511,13 @@ restore_OEM_prefix() {
     local f base new_name
     local -a display_rows=() restore_names=()
     for f in "${OEM_files[@]}"; do
-        base="$(basename "$f")"
+        base="$(basename -- "$f")"
         new_name="${base#OEM_}"
         restore_names+=("./$new_name")
     done
     factory_transform_rows display_rows OEM_files restore_names plain
+    local -a reservations=()
+    factory_preview_checks display_rows OEM_files restore_names reservations
     printf '%s\n' "${display_rows[@]}"
 
     echo
@@ -28527,16 +29548,16 @@ restore_OEM_prefix() {
     factory_transform_rows display_rows OEM_files restore_names plain ' = = > [RESTORED]'
     for f in "${OEM_files[@]}"; do
         display_index=$((display_index+1))
-        base="$(basename "$f")"
+        base="$(basename -- "$f")"
         new_name="${base#OEM_}"
 
-        if [[ -e "$new_name" ]]; then
+        if [[ ${reservations[display_index]:-} != READY ]]; then
             echo -e "${YELLOW} = = > SKIP: $new_name Already Exists In Working Dir${NC}"
             ((skipped+=1)) || :
             continue
         fi
 
-        if mv -- "$f" "$new_name"; then
+        if factory_move "$f" "$new_name"; then
             printf '%s\n' "${display_rows[display_index]}"
             ((moved+=1)) || :
         else
@@ -28569,12 +29590,8 @@ restore_OEM_prefix() {
             local candidate="$done_dir"
 
             # Avoid clobbering an existing done-flag folder
-            while [[ -e "$candidate" ]]; do
-                ((idx+=1)) || :
-                candidate="${done_dir}_${idx}"
-            done
-
-            mv -- OEM "$candidate"
+            candidate="$(next_available_output_path "$done_dir")" || return 1
+            factory_move OEM "$candidate" || return 1
             echo -e "${CYAN} = = > OEM Folder Empty -> Renamed To '$candidate'${NC}"
         else
             echo -e "${YELLOW} = = > OEM folder Not Empty, Leaving As-Is.${NC}"
@@ -28601,6 +29618,9 @@ batch_normalizer_collect_targets() {
 	shopt -s nullglob nocaseglob
 	candidates=(*.{lrv,mkv,mp4,avi,mov,mpg,mpeg,ts,m4v,ogv,flv,3gp,divx,webm,xvid,wmv})
 	shopt -u nullglob nocaseglob
+    factory_filter_media candidates
+    local -A planned_stems=()
+    local output_key
 	for file in "${candidates[@]}"; do
 		case "${file,,}" in
 			rekey_*|compat_*|smc_*|pilot_smc_*|barfix_*|subpacked_*|oem_*|intro_template.mkv|intro_template_*) continue ;;
@@ -28610,6 +29630,12 @@ batch_normalizer_collect_targets() {
 			# H.264 path. HDR remains HDR-signaled; this is NOT tone mapping.
 			if ! compatibility_source_supported "$file"; then continue; fi
 		fi
+        output_key="$(factory_paths key "${file%.*}.mkv")" || continue
+        if [[ -n ${planned_stems[$output_key]:-} ]]; then
+            printf '%s = = > [PLAN COLLISION] %q%s\n' "$YE" "$file" "$NC" >&2
+            continue
+        fi
+        planned_stems[$output_key]=1
 		_targets_out+=("$file")
 	done
 }
@@ -28713,7 +29739,7 @@ normalize_video_compatibility_file() {
 	[[ -s "$src" && -n "$out" && "$src" != "$out" ]] || return 1
 	compatibility_source_supported "$src" || return 1
 	[[ "$crf" =~ ^[0-9]+$ ]] && (( crf >= 0 && crf <= 51 )) || return 1
-	if [[ -e "$out" || -L "$out" ]]; then
+	if factory_occupied "$out"; then
 		(( quiet == 1 )) || echo -e "${YELLOW} = = > Existing Output Preserved:${NC} $out"
 		return 1
 	fi
@@ -28724,7 +29750,7 @@ normalize_video_compatibility_file() {
 			ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -i "$src" -map 0 -map '-0:d?' \
 				-c copy -c:v libx264 -preset slow -crf "$crf" -pix_fmt yuv420p "$partial"
 		else
-			run_with_progress "Compatibility Convert: $(basename "$src")" \
+			run_with_progress "Compatibility Convert: $(basename -- "$src")" \
 				ffmpeg -nostdin -y -hide_banner -nostats -loglevel error -i "$src" -map 0 -map '-0:d?' \
 				-c copy -c:v libx264 -preset slow -crf "$crf" -pix_fmt yuv420p "$partial"
 		fi
@@ -28740,7 +29766,7 @@ normalize_video_compatibility_file() {
 	# GNU mv -n can return success when it SKIPS an existing target; checking
 	# whether the partial still exists distinguishes that from a real publish.
 	# Works on non-hardlink media as well (e.g. common portable disks).
-	if ! mv -n -- "$partial" "$out" || [[ -e "$partial" ]]; then
+	if ! factory_move "$partial" "$out" || [[ -e "$partial" ]]; then
 		echo -e "${REB} = = > Output Publish Failed / Collision; Existing File Preserved:${NC} $out" >&2
 		rm -f -- "$partial"
 		return 1
@@ -29129,6 +30155,7 @@ register_new_rekeys_after_batch_normalizer() {
 # --- FUNCTION 7: SMARTGAP (RED) <---Old Tech Not Really Used Anymore
 # ==============================================================================
 run_smartgap() {
+    factory_require_tools "SMARTGAP timing" bc || return 0
 
 # ==============================================================================
 #  SMARTGAP v2 :: SURGERY STAGE / INTRO REMOVAL / TRIM / JOIN HANDOFF AREA
@@ -29315,6 +30342,7 @@ else
   done
   FILES=("${FILTERED[@]}")
 fi
+    factory_filter_media FILES
 
 # ========================================================
 # #MARKER: APPLY TARGET LIMITER / MANUAL PICKER
@@ -29358,7 +30386,7 @@ safe_out_name() {
 lookup_map() {
   local file="$1"
   local base_file
-  base_file="$(basename "$file")"
+  base_file="$(basename -- "$file")"
 
   [[ -f "$MAP_FILE" ]] || { echo ""; return 0; }
 
@@ -29418,7 +30446,7 @@ if [[ "${PILOT_MODE:-0}" == "1" ]]; then
 	pilot_begin_session "smartgap"
 fi
 
-cleanup() { rm -rf "$TMPDIR"; }
+cleanup() { rm -rf -- "$TMPDIR"; }
 
 on_abort() {
     factory_restore_terminal
@@ -29523,16 +30551,17 @@ if ! ask_yes_no " = = > Proceed? (y/n): "; then
 	return 0
 fi
 
-mkdir -p "$TMPDIR"
+mkdir -p -- "$TMPDIR"
 
 # =========================
 # #MARKER: MAIN LOOP
 # =========================
 for ((idx=0; idx<TOTAL; idx++)); do
   orig_in="${FILES[$idx]}"
-  base_in="$(basename "$orig_in")"
+  base_in="$(basename -- "$orig_in")"
   in="$(get_preferred_source_file "$orig_in")"
   out="$(safe_out_name "$base_in")"
+  factory_media_input "$in" && factory_require_vacant "$out" || continue
 
 if [[ "${PILOT_MODE:-0}" == "1" ]]; then
 	pilot_register_restore_point "$orig_in" "smartgap_PILOT_SOURCE"
@@ -29544,7 +30573,7 @@ fi
   echo -e "${MAGENTA} = = > [$((idx+1)) / $TOTAL] TARGET: ${GREEN}${base_in}${NC}"
 
   if [[ "$in" != "$orig_in" ]]; then
-    echo -e "${CYAN} = = > Working Source Selected:${NC} ${GREEN}$(basename "$in")${NC}"
+    echo -e "${CYAN} = = > Working Source Selected:${NC} ${GREEN}$(basename -- "$in")${NC}"
   fi
 
   # =========================
@@ -29555,13 +30584,13 @@ fi
     echo
   fi
 
-  if [[ -f "$out" ]]; then
+  if factory_occupied "$out"; then
     echo -e "${YELLOW} = = > [SKIP] Output Exists: $out${NC}"
     continue
   fi
 
   # ---- duration ----
-  dur="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$in" 2>/dev/null || true)"
+  dur="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 -- "$in" 2>/dev/null || true)"
   if [[ -z "$dur" ]]; then
     echo -e "${REB} = = > [FAIL] Could Not Read Duration.${NC}"
     continue
@@ -29570,10 +30599,16 @@ fi
 
   # ---- intro start/end from CSV else manual ----
   map_line="$(lookup_map "$orig_in")"
+  have_intro_timing=1
   if [[ -n "$map_line" ]]; then
     t_start="$(echo "$map_line" | cut -d',' -f2)"
     t_end="$(echo "$map_line" | cut -d',' -f3)"
 
+    # Do not convert missing detection times into a numerical cut.
+    if ! detection_valid_times intro "$t_start" "$t_end"; then
+      echo -e "${YE} = = > No Approved Intro Timing:${NC} ${YELLOW}$orig_in${NC}"
+      have_intro_timing=0
+    else
     # #MARKER: NORM MAP TIMES
     t_start="$(num_norm "$t_start")"
     t_end="$(num_norm "$t_end")"
@@ -29584,6 +30619,7 @@ fi
     t_end="$(fadd "$t_start" "$intro_dur")"
 
     echo -e "${GREEN} = = > [MAP]${NC} ${YE}Start=${t_start}s End=${t_end}s Dur=${intro_dur}s${NC}"
+    fi
     else
     echo -e "${YELLOW} = = > [NO MAP]${NC} Manual Entry Needed."
     echo
@@ -29612,6 +30648,7 @@ fi
     continue
   fi
 
+  if (( have_intro_timing )); then
   # ---- apply pads (independent start/end nudges) ----
   t_start="$(fadd "$t_start" "$PAD_START")"
   t_start="$(fmax0 "$t_start")"
@@ -29634,6 +30671,13 @@ fi
   A1="$t_start"
   B0="$t_end"
   B1="$end_keep"
+  else
+    if ! LC_ALL=C awk -v a="$PRE_TRIM" -v b="$POST_TRIM" 'BEGIN{exit !(a>0 || b>0)}'; then
+      echo -e "${YE} = = > No Valid Cut Plan Built. Skipping:${NC} ${YELLOW}$orig_in${NC}"
+      continue
+    fi
+    A0="$start_keep"; A1="$end_keep"; B0="$end_keep"; B1="$end_keep"
+  fi
 
   # If intro collapses to nothing, this becomes a pure pre/post trim job.
   if (( $(echo "$A1 <= $A0" | bc -l) )) && (( $(echo "$B1 <= $B0" | bc -l) )); then
@@ -29648,8 +30692,8 @@ fi
 
   # ---- per-job temp workspace ----
   work="$TMPDIR/job_$idx"
-  rm -rf "$work"
-  mkdir -p "$work"
+  rm -rf -- "$work"
+  mkdir -p -- "$work"
   join="$work/join.txt"
   : > "$join"
 
@@ -29662,7 +30706,7 @@ fi
   add_join() {
     local f="$1"
     local abs
-    abs="$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"
+    abs="$(cd -- "$(dirname -- "$f")" && pwd)/$(basename -- "$f")"
     echo "file '$abs'" >> "$join"
   }
 
@@ -29705,7 +30749,7 @@ fi
     -fflags +genpts -avoid_negative_ts make_zero -flags +global_header \
     "$tmpout" -y && media_verify_output "$in" "$tmpout" skip; then
 
-    mv "$tmpout" "$out"
+    factory_move "$tmpout" "$out" || continue
     echo -e "${GREEN} = = > [OK] Created: ${CYAN}${out}${NC}"
   else
     echo -e "${REB} = = > [FAIL]${NC} Concat-Copy refused."
@@ -29798,8 +30842,8 @@ get_preferred_source_file() {
 	# - Keep candidate REKEY path generation stable.
 	src="$(canonical_factory_path "$src")"
 
-    dir="$(dirname "$src")"
-    base="$(basename "$src")"
+    dir="$(dirname -- "$src")"
+    base="$(basename -- "$src")"
     rekey="$dir/REKEY_${base%.*}.mkv"
 	rekey="$(canonical_factory_path "$rekey")"
 
@@ -29823,7 +30867,7 @@ get_preferred_source_file() {
     # GATE 2: TRUSTED CACHE HIT
     # ========================================================
     if cached_rekey_is_trusted_for_raw "$src" "$rekey"; then
-        echo -e "${GR} = = > Found Trusted Cached REKEY Source, Using:${NC} ${CYAN}$(basename "$rekey")${NC}" >&2
+        echo -e "${GR} = = > Found Trusted Cached REKEY Source, Using:${NC} ${CYAN}$(basename -- "$rekey")${NC}" >&2
         printf '%s\n' "$rekey"
         return 0
     fi
@@ -29837,7 +30881,7 @@ get_preferred_source_file() {
     # - Do NOT Waste Time Probing It Again Unless The Raw File Changed.
     #
     if cached_rekey_is_known_bad_for_raw "$src" "$rekey"; then
-        echo -e "${YE} = = > REKEY Was Previously Tested And Rejected. Skipping Re-Validation:${NC} $(basename "$rekey")" >&2
+        echo -e "${YE} = = > REKEY Was Previously Tested And Rejected. Skipping Re-Validation:${NC} $(basename -- "$rekey")" >&2
         printf '%s\n' "$src"
         return 0
     fi
@@ -29851,7 +30895,7 @@ get_preferred_source_file() {
     if is_cut_friendly_rekey_file "$rekey"; then
         verdict="SAFE"
         record_working_source_state "$src" "$rekey" "1" "1" "$verdict" "$rekey"
-        echo -e "${GR} = = > Found Valid Cut-Friendly REKEY File, Using:${NC} $(basename "$rekey")" >&2
+        echo -e "${GR} = = > Found Valid Cut-Friendly REKEY File, Using:${NC} $(basename -- "$rekey")" >&2
         printf '%s\n' "$rekey"
         return 0
     fi
@@ -29862,7 +30906,7 @@ get_preferred_source_file() {
     verdict="RISKY"
     record_working_source_state "$src" "$rekey" "0" "1" "$verdict" "$rekey"
 
-    echo -e "${RE} = = > Found REKEY File, But It Is Not Cut-Friendly. Ignoring:${NC} $(basename "$rekey")" >&2
+    echo -e "${RE} = = > Found REKEY File, But It Is Not Cut-Friendly. Ignoring:${NC} $(basename -- "$rekey")" >&2
     printf '%s\n' "$src"
 }
 
@@ -30462,11 +31506,12 @@ run_outrofind_selected_files() {
 		return 1
 	fi
 
-	echo -e "${CYAN} = = > Outro Map Entries Found:${NC} ${YELLOW}$(tail -n +2 "$OUTRO_MAP" 2>/dev/null | wc -l)${NC}"
+	echo -e "${CYAN} = = > Outro Map Entries Found:${NC} ${YELLOW}$( { [[ ! -f "$OUTRO_MAP" ]] || tail -n +2 "$OUTRO_MAP"; } | wc -l)${NC}"
 
 
 	shopt -s nullglob nocaseglob
 	targets=( *.mkv )
+    factory_filter_media targets
 	shopt -u nullglob nocaseglob
 
 	if (( ${#targets[@]} == 0 )); then
@@ -30495,7 +31540,11 @@ run_outrofind_selected_files() {
 		continue
 	fi
 
-		duration="$(get_file_duration_seconds "$file")"
+		if ! duration="$(get_file_duration_seconds "$file")" || [[ ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! LC_ALL=C awk -v d="$duration" 'BEGIN{exit !(d>0)}'; then
+            echo -e "${REB} = = > Could Not Read Duration:${NC} ${YELLOW}$file${NC}"
+            detection_record_failure outro "$OUTRO_MAP" "$file" "Source duration unavailable" || true
+            continue
+        fi
 		outro_limit="$duration"
 
 		primary_outro_template="$(outro_template_primary "$OUTRO_TEMPLATE_GLOB")"
@@ -30507,7 +31556,7 @@ run_outrofind_selected_files() {
 			printf "%.3f", v
 		}')"
 
-		resolved_outro_anchors="$(auto_outro_multikey_anchor_csv "$OUTRO_TEMPLATE_GLOB" "${OUTRO_ANCHOR_SECONDS:-8,12,16}")"
+		resolved_outro_anchors="$(auto_outro_multikey_anchor_csv "$OUTRO_TEMPLATE_GLOB" "${OUTRO_ANCHOR_SECONDS:-auto}")"
 
 		echo
 		echo -e "${CYAN} = = > DEBUG HASH_MODE:${NC} ${YELLOW}${OUTRO_HASH_MODE:-dhash}${NC}"
@@ -30535,7 +31584,8 @@ run_outrofind_selected_files() {
 
 		outro_find_t0="$(date +%s)"
 
-		outro_output="$(
+		outro_status=0
+        outro_output="$(
 			python3 "$PHASH_ENGINE" \
 				"$outro_scan_start" \
 				"$outro_limit" \
@@ -30546,9 +31596,10 @@ run_outrofind_selected_files() {
 				"$OUTRO_TEMPLATE_GLOB" \
 				"${OUTRO_HASH_MODE:-dhash}" \
 				2> >(tee "$PHASH_STDERR_LOG" | run_phash_engine_colored >&2)
-		)"
+		)" || outro_status=$?
 
-		outro_find_t1="$(date +%s)"
+		outro_evidence="$outro_output"$'\n'"$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"
+        outro_find_t1="$(date +%s)"
 		outro_find_elapsed="$((outro_find_t1 - outro_find_t0))"
 		outro_find_elapsed_hms="$(format_seconds_hms "$outro_find_elapsed")"
 
@@ -30557,9 +31608,13 @@ run_outrofind_selected_files() {
 			END { print line }
 		')"
 
-		if [[ "$outro_result" == MATCH* ]]; then
+		if [[ "$outro_status" == 0 && "$outro_result" == MATCH* ]]; then
 			IFS='|' read -r _ outro_start _outro_template_duration_end outro_template_used outro_diff_used <<< "$outro_result"
-			outro_template_used="$(factory_template_map_path "$outro_template_used")"
+			if ! outro_duration_acceptable "$outro_start" "$duration" "$outro_template_used"; then
+                detection_record_failure outro "$OUTRO_MAP" "$file" "Outro duration discrepancy or unknown template duration" "$outro_evidence" "$outro_start" "$duration" "$outro_template_used" "$outro_diff_used" || true
+                continue
+            fi
+            outro_template_used="$(factory_template_map_path "$outro_template_used")"
 
 			outro_end="$duration"
 			outro_start_hms="$(seconds_to_hms "$outro_start")"
@@ -30575,9 +31630,10 @@ run_outrofind_selected_files() {
 			echo -e "${CYAN} = = > OutroFind Time:${NC}${YELLOW} ${outro_find_elapsed}s ${NC}${GREEN}(${outro_find_elapsed_hms})${NC}"
 
 			ensure_outro_map
-			echo "$file,$outro_start,$outro_end,$outro_start_hms,$outro_end_hms,${outro_template_used:-$(factory_template_map_path "$OUTRO_TEMPLATE")},${outro_diff_used:-}" >> "$OUTRO_MAP"
+			detection_map_write "$OUTRO_MAP" "$file" "$outro_start" "$outro_end" "$outro_start_hms" "$outro_end_hms" "${outro_template_used:-$(factory_template_map_path "$OUTRO_TEMPLATE")}" "${outro_diff_used:-}" || true
 		else
 			echo -e "${REB} = = > No Outro Match Found For:${NC} ${GREEN}$file${NC}"
+                detection_record_failure outro "$OUTRO_MAP" "$file" "No match / engine status $outro_status" "$outro_evidence" "" "" "" "" "$duration" || true
 		fi
 	done
 
@@ -30607,6 +31663,7 @@ run_outro_hash_compare_test() {
 
 	shopt -s nullglob nocaseglob
 	targets=( *.mkv )
+    factory_filter_media targets
 	shopt -u nullglob nocaseglob
 
 	if (( ${#targets[@]} == 0 )); then
@@ -30752,10 +31809,10 @@ run_intro_detection_menu() {
         echo -e "${CYAN}=====================================================${NC}"
         echo
         echo -e "${YELLOW}"
-        echo "     0) Create Intro / Outro Template"
-		echo "     1) Analyze Template / Build Fingerprint Report (Report Only)"
-        echo "     2) Cascading IntroFind (Structure / Temporal + Local pHash)"
-        echo "     3) Cascading IntroFind + Blackdetect Fallback"
+        echo "     1) Create Intro / Outro Template"
+		echo "     2) Analyze Template / Build Fingerprint Report (Report Only)"
+        echo "     3) Cascading IntroFind (Structure / Temporal + Local pHash)"
+        echo "     4) Cascading IntroFind + Blackdetect Fallback"
         echo "     7) Blackdetect Only"
         echo
         echo "     10-key exit > 0. (or q) Enter to quit"
@@ -30774,33 +31831,32 @@ run_intro_detection_menu() {
         fi
 
         case "$det_choice" in
-            0)
+            1)
                 if ! create_template_smc; then
                     echo -e "${YE} = = > Template Build Ended Without Success; Returning To Probes Menu.${NC}"
                 fi
+                if [[ ${FACTORY_OPEN_INTRO_WORKFLOW:-0} == 1 ]]; then FACTORY_OPEN_INTRO_WORKFLOW=0; return 0; fi
                 ;;
 
-			1)
-				run_intro_template_fingerprint_report || true
+			2)
+				run_intro_template_fingerprint_report || pause
 				;;
 
-            2)
+            3)
                 if ! require_fingerprint_feature "${INTRO_HASH_MODE:-phash}" "IntroFind"; then pause; continue; fi
                 resolve_intro_template_authority || continue
                 if ! factory_select_intro_scan_templates; then pause; continue; fi
                 MODE="2"
 
                 DEFAULT_SCAN_START="${INTRO_SCAN_START:-${DEFAULT_SCAN_START:-30}}"
-                DEFAULT_MAX_SCAN="${INTRO_MAX_SCAN:-${DEFAULT_MAX_SCAN:-601}}"
                 DEFAULT_HASH_DIFF="${INTRO_HASH_DIFF:-${DEFAULT_HASH_DIFF:-12}}"
                 STEP_SIZE="${INTRO_STEP_SIZE:-1}"
-                ANCHOR_SECONDS="${INTRO_ANCHOR_SECONDS:-3,5,7}"
+                ANCHOR_SECONDS="${INTRO_ANCHOR_SECONDS:-auto}"
 
 				SCAN_START="${INTRO_SCAN_START:-30}"
-				MAX_SCAN="${INTRO_MAX_SCAN:-601}"
 				HASH_DIFF="${INTRO_HASH_DIFF:-16}"
 				STEP_SIZE="${INTRO_STEP_SIZE:-1}"
-				ANCHOR_SECONDS="${INTRO_ANCHOR_SECONDS:-3,5,7}"
+				ANCHOR_SECONDS="${INTRO_ANCHOR_SECONDS:-auto}"
 
 				load_intro_template_fingerprint || :
 
@@ -30812,10 +31868,11 @@ run_intro_detection_menu() {
 				printf '%b%-28s%b %b%-28s%b\n' "$CYAN" "INTROFIND" "$NC" "$CYAN" "OUTROFIND" "$NC"
 				printf '%-28s %-28s\n' "----------------------------" "----------------------------"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Scan Start:" "$NC" "$YELLOW" "${SCAN_START}s" "$NC" "$CYAN" "Tail Mode:" "$NC" "$YELLOW" "${OUTRO_TAIL_SCAN_SECONDS:-auto}" "$NC"
-				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Max Depth:" "$NC" "$YELLOW" "${MAX_SCAN}s" "$NC" "$CYAN" "Tail Pad:" "$NC" "$YELLOW" "${OUTRO_TAIL_SCAN_PAD_SECONDS:-10}s" "$NC"
+				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Depth Pad:" "$NC" "$YELLOW" "+${INTRO_SCAN_DEPTH_PAD_SECONDS:-0}s" "$NC" "$CYAN" "Tail Pad:" "$NC" "$YELLOW" "${OUTRO_TAIL_SCAN_PAD_SECONDS:-10}s" "$NC"
+				echo -e "${CYAN} = = > Intro Candidate Depth: Automatic Per Episode + Depth Padding.${NC}"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Hash Diff:" "$NC" "$YELLOW" "$HASH_DIFF" "$NC" "$CYAN" "Hash Diff:" "$NC" "$YELLOW" "${OUTRO_HASH_DIFF:-16}" "$NC"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Step Size:" "$NC" "$YELLOW" "${STEP_SIZE}s" "$NC" "$CYAN" "Step Size:" "$NC" "$YELLOW" "${OUTRO_STEP_SIZE:-1}s" "$NC"
-				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Anchors:" "$NC" "$YELLOW" "$ANCHOR_SECONDS" "$NC" "$CYAN" "Anchors:" "$NC" "$YELLOW" "${OUTRO_ANCHOR_SECONDS:-8,12,16}" "$NC"
+				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Anchors:" "$NC" "$YELLOW" "$ANCHOR_SECONDS" "$NC" "$CYAN" "Anchors:" "$NC" "$YELLOW" "${OUTRO_ANCHOR_SECONDS:-auto}" "$NC"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Hash Mode:" "$NC" "$YELLOW" "${INTRO_HASH_MODE:-phash}" "$NC" "$CYAN" "Hash Mode:" "$NC" "$YELLOW" "${OUTRO_HASH_MODE:-dhash}" "$NC"
 				echo
 
@@ -30854,7 +31911,7 @@ run_intro_detection_menu() {
                 return 10
                 ;;
 
-            3)
+            4)
                 if ! require_fingerprint_feature "${INTRO_HASH_MODE:-phash}" "Cascading IntroFind"; then
                     echo -e "${BW} = = > Blackdetect Only Remains Available (Option 7).${NC}"
                     pause; continue
@@ -30868,10 +31925,14 @@ run_intro_detection_menu() {
 			    echo -e "${NC}"
                 SCAN_START=${SCAN_START:-$DEFAULT_SCAN_START}
 
-                echo -ne "${YELLOW} = = > Max Scan Depth From Start In Seconds? (Default ${DEFAULT_MAX_SCAN}): ${NC}${GREEN}"
-                read -r MAX_SCAN
-			    echo -e "${NC}"
-                MAX_SCAN=${MAX_SCAN:-$DEFAULT_MAX_SCAN}
+                echo -e "${YE} = = > Additional Scan Depth Padding Extends The Automatic Scan And Increases Processing Time.${NC}"
+                echo -e "${CYAN} = = > For Those Occasions When An Intro Is Further In Than An Intro Ought To Be.${NC}"
+                prompt_read " = = > Additional Intro Scan Depth Padding Seconds (current ${INTRO_SCAN_DEPTH_PAD_SECONDS:-0}): " input
+                if [[ "$input" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                    INTRO_SCAN_DEPTH_PAD_SECONDS="$input"
+                elif [[ -n "$input" ]]; then
+                    echo -e "${REB} = = > Invalid Padding. Retaining Current Setting.${NC}"
+                fi
 
                 echo -ne "${YELLOW} = = > Hash Diff Threshold Higher Number Easier Match? (Default ${DEFAULT_HASH_DIFF}): ${NC}${GREEN}"
                 read -r HASH_DIFF
@@ -30883,10 +31944,10 @@ run_intro_detection_menu() {
 			    echo -e "${NC}"
                 STEP_SIZE=${STEP_SIZE:-1}
 
-                echo -ne "${YELLOW} = = > Anchor Seconds Comma List? (Default 3,5,7): ${NC}${GREEN}"
+                echo -ne "${YELLOW} = = > Anchor Seconds Comma List Or auto? (Default auto): ${NC}${GREEN}"
                 read -r ANCHOR_SECONDS
 			    echo -e "${NC}"
-                ANCHOR_SECONDS="${ANCHOR_SECONDS:-3,5,7}"
+                ANCHOR_SECONDS="${ANCHOR_SECONDS:-auto}"
                 INTRO_ANCHOR_SECONDS="$ANCHOR_SECONDS"
 
                 echo -ne "${YELLOW} = = > If You Chose Blackdetect Then Set Its Duration? (Default ${DEFAULT_BLACK_DURATION}): ${NC}${GREEN}"
@@ -31052,6 +32113,7 @@ for f in "${all_files[@]}"; do
     [[ "$f" =~ ^OEM_ ]] && continue
     files+=("$f")
 done
+    factory_filter_media files
 
 total=${#files[@]}
 count=0
@@ -31074,7 +32136,7 @@ if [[ "${MODE:-}" == "2" || "${MODE:-}" == "4" ]]; then
 
 		echo -e "${CYAN} = = > Templates Detected:${NC}"
 		for t in "${TEMPLATES[@]}"; do
-		    echo -e "${GREEN} - $t${NC}"
+		    echo -e "${GREEN} - $(factory_context_path "$t")${NC}"
 		done
 		echo
 
@@ -31086,16 +32148,22 @@ if [[ "${MODE:-}" == "2" || "${MODE:-}" == "4" ]]; then
 
     for template in "${TEMPLATES[@]}"; do
 
-    hash=$(ffmpeg -nostdin -loglevel error -ss 5 -i "$template" \
-        -frames:v 1 -f md5 - 2>/dev/null | awk '{print $NF}')
+    if ! hash=$(ffmpeg -nostdin -loglevel error -ss 5 -i "$template" \
+        -frames:v 1 -f md5 - 2>/dev/null | awk '{print $NF}') || [[ -z "$hash" ]]; then
+		factory_filename_line "${YE} = = > Optional Template Hash Unavailable, Skipping Cache: ${NC}" "$template"
+        continue
+    fi
 
-    dur=$(ffprobe -v error -show_entries format=duration \
-        -of default=noprint_wrappers=1:nokey=1 "$template" | awk '{printf "%d", $1}')
+    if ! dur=$(ffprobe -v error -show_entries format=duration \
+        -of default=noprint_wrappers=1:nokey=1 -- "$template" | awk '{printf "%d", $1}') || [[ -z "$dur" ]]; then
+		factory_filename_line "${YE} = = > Optional Template Duration Unavailable, Skipping Cache: ${NC}" "$template"
+        continue
+    fi
 
     TEMPLATE_HASHES["$template"]="$hash"
     TEMPLATE_DURS["$template"]="$dur"
 
-    echo -e "${GREEN} = = > Cached → $template${NC}"
+    echo -e "${GREEN} = = > Cached → $(factory_context_path "$template")${NC}"
     done
 
     echo
@@ -31140,6 +32208,9 @@ if [[ "${MODE:-}" == "2" || "${MODE:-}" == "4" ]]; then
         continue
     elif [[ "$resolve_status" -ne 0 ]]; then
         echo -e "${REB} = = > Failed To Resolve Working Source For: $raw${NC}"
+        if [[ "${MODE:-}" == 2 || "${MODE:-}" == 4 ]]; then
+            detection_record_failure intro "$INTRO_MAP" "$raw" "Source resolution failed" || true
+        fi
         continue
     fi
 
@@ -31147,36 +32218,19 @@ if [[ "${MODE:-}" == "2" || "${MODE:-}" == "4" ]]; then
     # #MARKER: DURATION SAFE PARSE
     # =========================
     duration_raw=$(ffprobe -v error -show_entries format=duration \
-      -of default=noprint_wrappers=1:nokey=1 "$file" 2>/dev/null || true)
+      -of default=noprint_wrappers=1:nokey=1 -- "$file" 2>/dev/null || true)
 
     duration_int=$(printf "%.0f" "${duration_raw:-0}" 2>/dev/null || echo 0)
 
     if [[ "$duration_int" -le 0 ]]; then
       echo -e "${RE} = = > Could Not Read Duration For: $file${NC}"
+      if [[ "${MODE:-}" == 2 || "${MODE:-}" == 4 ]]; then
+          detection_record_failure intro "$INTRO_MAP" "$raw" "Source duration unavailable" || true
+      fi
       continue
     fi
 
-    # Only detection scan modes need MAX_SCAN / scan limit.
-    #
-    # IMPORTANT:
-    # - MAX_SCAN is a DEPTH FROM SCAN_START, not an absolute timeline stop.
-    # - Example:
-    #     SCAN_START=30
-    #     MAX_SCAN=120
-    #   means:
-    #     scan candidate times from 30s up to 150s
-    #   capped to the file duration.
-    #
-    # WHY:
-    # - The menu prompt says "Max Scan Depth From Start In Seconds"
-    # - So the engine limit handed to Python must reflect:
-    #       SCAN_START + MAX_SCAN
-    #   not just MAX_SCAN by itself.
-    #
-    if [[ "${MODE:-}" == "2" || "${MODE:-}" == "4" ]]; then
-        requested_limit=$(( SCAN_START + MAX_SCAN ))
-        limit=$(( duration_int < requested_limit ? duration_int : requested_limit ))
-    fi
+    # Cascading IntroFind computes the per-episode candidate depth below.
 
     case "${MODE:-}" in
 
@@ -31892,7 +32946,7 @@ run_intro_episode_structural_report() {
 		return 1
 	}
 
-	tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/factory_episode_structure.XXXXXX")"
+	tmpdir="$(mktemp -d -- "${TMPDIR:-/tmp}/factory_episode_structure.XXXXXX")"
 	scene_csv="$tmpdir/episode_scenes.csv"
 	black_log="$tmpdir/episode_blackdetect.log"
 
@@ -32259,6 +33313,7 @@ run_intro_hash_engine() {
 # #MARKER: PHASH DEP CHECK
 # =========================
 if ! require_fingerprint_feature "${INTRO_HASH_MODE:-phash}" "IntroFind"; then
+  detection_record_failure intro "$INTRO_MAP" "$raw" "Fingerprint dependency unavailable" || true
   pause
   continue
 fi
@@ -32269,7 +33324,7 @@ resolved_intro_anchors="$(
 	auto_anchor_csv_from_duration \
 		"$INTRO_SCAN_TEMPLATE_GLOB" \
 		"intro" \
-		"${INTRO_ANCHOR_SECONDS:-3,5,7}"
+		"${INTRO_ANCHOR_SECONDS:-auto}"
 )"
 
     # --- Generate temporary Python engine ---
@@ -32280,6 +33335,7 @@ resolved_intro_anchors="$(
 
 	ensure_phash_engine || {
 		echo -e "${REB} = = > Could Not Build Hash Engine.${NC}"
+		detection_record_failure intro "$INTRO_MAP" "$raw" "Hash engine build failed" || true
 		pause
 		continue
 	}
@@ -32331,24 +33387,7 @@ resolved_intro_anchors="$(
 	#   can still be structurally analyzed in full.
 	# ========================================================
 
-	scout_candidate_limit="$(
-		awk \
-			-v duration="$duration_raw" \
-			'BEGIN {
-				v = duration * 0.25
-
-				if (v < 720)
-					v = 720
-
-				if (v > 1500)
-					v = 1500
-
-				if (v > duration)
-					v = duration
-
-				printf "%.3f", v
-			}'
-	)"
+	scout_candidate_limit="$(intro_scout_candidate_depth "$duration_raw")"
 
 	intro_template_runtime="$(
 		get_file_duration_seconds \
@@ -32381,6 +33420,11 @@ resolved_intro_anchors="$(
 	echo -e "${CYAN}       Episode Duration:${NC} ${YELLOW}${duration_raw}s${NC}"
 	echo -e "${CYAN}       Candidate Start Depth:${NC} ${YELLOW}${scout_candidate_limit}s${NC}"
 	echo -e "${CYAN}       Analysis Runway:${NC} ${YELLOW}${scout_analysis_limit}s${NC}"
+    if ! LC_ALL=C awk -v s="$SCAN_START" -v e="$scout_candidate_limit" 'BEGIN{exit !(s<=e)}'; then
+        echo -e "${YE} = = > Scan Start Exceeds Candidate Depth. Increase Depth Padding Or Reduce Scan Start.${NC}"
+        detection_record_failure intro "$INTRO_MAP" "$raw" "Scan start exceeds candidate depth" || true
+        continue
+    fi
 
 	load_intro_template_fingerprint >/dev/null 2>&1 || :
 
@@ -32467,6 +33511,7 @@ resolved_intro_anchors="$(
 	fi
 
 	phash_output=""
+	intro_candidate_evidence=""
 	phash_status=0
 	structural_match_found=0
 
@@ -32551,6 +33596,7 @@ resolved_intro_anchors="$(
 			echo -e "${CYAN}       Engine Ceiling:${NC} ${YELLOW}${refine_limit}s${NC}"
 			echo -e "${CYAN}       Step:${NC} ${YELLOW}${INTRO_STEP_SIZE:-1}s${NC}"
 
+			phash_status=0
 			phash_output="$(
 				run_intro_hash_engine \
 					"$refine_start" \
@@ -32562,8 +33608,9 @@ resolved_intro_anchors="$(
 					"$INTRO_SCAN_TEMPLATE_GLOB" \
 					"${INTRO_HASH_MODE:-phash}" \
 					"$refine_candidate_end"
-			)"
-			phash_status=$?
+			)" || phash_status=$?
+			intro_candidate_evidence+="${phash_output}"$'\n'
+            intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
 			refine_result="$(printf '%s\n' "$phash_output" | awk '
 				/^(MATCH\|.*|NO_MATCH)$/ { line=$0 }
@@ -32669,6 +33716,7 @@ resolved_intro_anchors="$(
 					}'
 			)"
 
+			phash_status=0
 			phash_output="$(
 				run_intro_hash_engine \
 					"$cluster_start" \
@@ -32680,8 +33728,9 @@ resolved_intro_anchors="$(
 					"$INTRO_SCAN_TEMPLATE_GLOB" \
 					"${INTRO_HASH_MODE:-phash}" \
 					"$cluster_end"
-			)"
-			phash_status=$?
+			)" || phash_status=$?
+			intro_candidate_evidence+="${phash_output}"$'\n'
+            intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
 			cluster_result="$(printf '%s\n' "$phash_output" | awk '
 				/^(MATCH\|.*|NO_MATCH)$/ { line=$0 }
@@ -32886,6 +33935,7 @@ resolved_intro_anchors="$(
 				echo -e "${CYAN}       Step:${NC} ${YELLOW}${INTRO_STEP_SIZE:-1}s${NC}"
 				echo -e "${CYAN}       Anchors:${NC} ${YELLOW}${resolved_intro_anchors}${NC}"
 
+				phash_status=0
 				phash_output="$(
 					run_intro_hash_engine \
 						"$secondary_refine_start" \
@@ -32897,8 +33947,9 @@ resolved_intro_anchors="$(
 						"$INTRO_SCAN_TEMPLATE_GLOB" \
 						"${INTRO_HASH_MODE:-phash}" \
 						"$secondary_refine_end"
-				)"
-				phash_status=$?
+				)" || phash_status=$?
+				intro_candidate_evidence+="${phash_output}"$'\n'
+            intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
 				secondary_refine_result="$(
 					printf '%s\n' "$phash_output" |
@@ -33010,6 +34061,7 @@ resolved_intro_anchors="$(
 				echo -e "${CYAN}       Rescue Step:${NC} ${YELLOW}0.5s${NC}"
 				echo -e "${CYAN}       Anchors:${NC} ${YELLOW}${resolved_intro_anchors}${NC}"
 
+				phash_status=0
 				phash_output="$(
 					run_intro_hash_engine \
 						"$secondary_island_start" \
@@ -33021,8 +34073,9 @@ resolved_intro_anchors="$(
 						"$INTRO_SCAN_TEMPLATE_GLOB" \
 						"${INTRO_HASH_MODE:-phash}" \
 						"$secondary_island_end"
-				)"
-				phash_status=$?
+				)" || phash_status=$?
+				intro_candidate_evidence+="${phash_output}"$'\n'
+            intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
 				secondary_island_result="$(
 					printf '%s\n' "$phash_output" |
@@ -33084,6 +34137,7 @@ resolved_intro_anchors="$(
         [[ -n "$phash_output" ]] && echo "$phash_output"
 
         result="PHASH_ERROR"
+        detection_record_failure intro "$INTRO_MAP" "$raw" "Hash engine failed" "$intro_candidate_evidence" || true
 
         if [[ "${MODE:-}" == "2" ]]; then
             continue
@@ -33103,6 +34157,7 @@ resolved_intro_anchors="$(
         fi
 
         result="PHASH_ERROR"
+        detection_record_failure intro "$INTRO_MAP" "$raw" "Hash engine returned no parseable result" "$intro_candidate_evidence" || true
 
         if [[ "${MODE:-}" == "2" ]]; then
             continue
@@ -33117,6 +34172,10 @@ resolved_intro_anchors="$(
 
     if [[ "$result" == MATCH* ]]; then
         IFS='|' read -r _ start end template_used diff_used <<< "$result"
+        if ! detection_valid_times intro "$start" "$end"; then
+            detection_record_failure intro "$INTRO_MAP" "$raw" "Invalid intro match timing" "$intro_candidate_evidence" "$start" "$end" "$template_used" "$diff_used" || true
+            continue
+        fi
 
 		# Keep the real winning-template path for the audio witness.
 		# The mapped path below is only for reports and intro_map.csv.
@@ -33126,7 +34185,7 @@ resolved_intro_anchors="$(
         start_hms="$(seconds_to_hms "$start")"
         end_hms="$(seconds_to_hms "$end")"
 
-        echo -e "${GRB} = = >${NC}${GREEN} Perceptual Match Found.${NC}"
+        echo -e "${CYB} = = >${NC}${GREEN} Perceptual Match Found.${NC}"
         echo -e "${CYAN} = = > Start:${NC}${YELLOW} $start ${NC}${GREEN}(${start_hms})${NC}"
         echo -e "${CYAN} = = > End:${NC}${YELLOW}   $end ${NC}${GREEN}(${end_hms})${NC}"
 
@@ -33155,7 +34214,7 @@ resolved_intro_anchors="$(
         # - template_used records which key won
         # - diff records the selected xHash score returned by Python
         #
-        echo "$raw,$start,$end,$start_hms,$end_hms,$template_used,${diff_used:-}" >> "$INTRO_MAP"
+        detection_map_write "$INTRO_MAP" "$raw" "$start" "$end" "$start_hms" "$end_hms" "$template_used" "${diff_used:-}" || continue
 
 
 # outro stuff new pass start
@@ -33187,7 +34246,11 @@ resolved_intro_anchors="$(
 			#local duration outro_scan_start outro_limit outro_output outro_result
 			#local outro_start outro_end outro_start_hms outro_end_hms outro_template_used outro_diff_used
 
-			duration="$(get_file_duration_seconds "$file")"
+			if ! duration="$(get_file_duration_seconds "$file")" || [[ ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! LC_ALL=C awk -v d="$duration" 'BEGIN{exit !(d>0)}'; then
+            echo -e "${REB} = = > Could Not Read Duration:${NC} ${YELLOW}$file${NC}"
+            detection_record_failure outro "$OUTRO_MAP" "$raw" "Source duration unavailable" || true
+            continue
+        fi
 			outro_limit="$duration"
 
 			primary_outro_template="$(outro_template_primary "$OUTRO_TEMPLATE_GLOB")"
@@ -33206,10 +34269,11 @@ resolved_intro_anchors="$(
 
 			outro_find_t0="$(date +%s)"
 
-				resolved_outro_anchors="$(auto_outro_multikey_anchor_csv "$OUTRO_TEMPLATE_GLOB" "${OUTRO_ANCHOR_SECONDS:-8,12,16}")"
+				resolved_outro_anchors="$(auto_outro_multikey_anchor_csv "$OUTRO_TEMPLATE_GLOB" "${OUTRO_ANCHOR_SECONDS:-auto}")"
 			echo -e "${CYAN} = = > OutroFind Settings:${NC} ${YELLOW}Mode=${OUTRO_HASH_MODE:-dhash} Diff=${OUTRO_HASH_DIFF:-16} Step=${OUTRO_STEP_SIZE:-1} Anchors=$resolved_outro_anchors${NC}"
 
-			outro_output="$(
+			outro_status=0
+        outro_output="$(
 				python3 "$PHASH_ENGINE" \
 					"$outro_scan_start" \
 					"$outro_limit" \
@@ -33220,9 +34284,10 @@ resolved_intro_anchors="$(
 					"$OUTRO_TEMPLATE_GLOB" \
 					"${OUTRO_HASH_MODE:-dhash}" \
 					2> >(tee "$PHASH_STDERR_LOG" | run_phash_engine_colored >&2)
-			)"
+			)" || outro_status=$?
 
-			outro_find_t1="$(date +%s)"
+			outro_evidence="$outro_output"$'\n'"$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"
+        outro_find_t1="$(date +%s)"
 			outro_find_elapsed="$((outro_find_t1 - outro_find_t0))"
 			outro_find_elapsed_hms="$(format_seconds_hms "$outro_find_elapsed")"
 			outro_result="$(printf '%s\n' "$outro_output" | awk '
@@ -33230,9 +34295,13 @@ resolved_intro_anchors="$(
 				END { print line }
 			')"
 
-			if [[ "$outro_result" == MATCH* ]]; then
+			if [[ "$outro_status" == 0 && "$outro_result" == MATCH* ]]; then
 				IFS='|' read -r _ outro_start _outro_template_duration_end outro_template_used outro_diff_used <<< "$outro_result"
-				outro_template_used="$(factory_template_map_path "$outro_template_used")"
+				if ! outro_duration_acceptable "$outro_start" "$duration" "$outro_template_used"; then
+                detection_record_failure outro "$OUTRO_MAP" "$raw" "Outro duration discrepancy or unknown template duration" "$outro_evidence" "$outro_start" "$duration" "$outro_template_used" "$outro_diff_used" || true
+                continue
+            fi
+            outro_template_used="$(factory_template_map_path "$outro_template_used")"
 
 				outro_end="$duration"
 				outro_start_hms="$(seconds_to_hms "$outro_start")"
@@ -33252,9 +34321,10 @@ resolved_intro_anchors="$(
 				echo -e "${CYAN} = = > OutroFind Time:${NC}${YELLOW} ${outro_find_elapsed}s ${NC}${GREEN}(${outro_find_elapsed_hms})${NC}"
 
 				ensure_outro_map
-				echo "$raw,$outro_start,$outro_end,$outro_start_hms,$outro_end_hms,${outro_template_used:-$(factory_template_map_path "$OUTRO_TEMPLATE")},${outro_diff_used:-}" >> "$OUTRO_MAP"
+				detection_map_write "$OUTRO_MAP" "$raw" "$outro_start" "$outro_end" "$outro_start_hms" "$outro_end_hms" "${outro_template_used:-$(factory_template_map_path "$OUTRO_TEMPLATE")}" "${outro_diff_used:-}" || true
 			else
 				echo -e "${REB} = = > No Outro Match Found For:${NC} ${YE}$file${NC}"
+                detection_record_failure outro "$OUTRO_MAP" "$raw" "No match / engine status $outro_status" "$outro_evidence" "" "" "" "" "$duration" || true
 			fi
 
 		else
@@ -33265,7 +34335,9 @@ resolved_intro_anchors="$(
 
 
     elif [[ "$result" == "NO_MATCH" ]]; then
-        echo -e "${REB} = = > No Perceptual Match Found Within ${limit}s.${NC}"
+        echo -e "${REB} = = > No Perceptual Match Confirmed In Scout / Bounded Verification.${NC}"
+        echo -e "${CYAN} = = > Scout Candidate Range:${NC} ${YELLOW}${SCAN_START}s -> ${scout_candidate_limit}s${NC}"
+        detection_record_failure intro "$INTRO_MAP" "$raw" "No match in scout range ${SCAN_START}-${scout_candidate_limit}s" "$intro_candidate_evidence" || true
     fi
 
     if [[ "${MODE:-}" == "2" ]]; then
@@ -33302,7 +34374,7 @@ done
 
 echo
 echo -e "${CYAN}=============================================${NC}"
-echo -e "${YELLOW}--------IntroFind v2.1 Completed-------------${NC}"
+echo -e "${YELLOW}--------IntroFind v3.0 Completed-------------${NC}"
 echo -e "${YEB} = =>Output:${NC}${GREEN}$INTRO_MAP-outro_map.csv${NC}${YEB}<= = ${NC}"
 echo -e "${YEB} = = >${NC}${YE}Logs In Working Dir Until You Press Enter${NC}"
 echo
