@@ -8,11 +8,11 @@
 # ==============================================================================
 # #MARKER: FACTORY RELEASE IDENTITY
 # ==============================================================================
-# RELEASE: V245.40  |  PREVIOUS: V245.39
-# CHANGES: Targeted display repairs and searchable SmartCut A/V tolerance cap.
+# RELEASE: V245.46  |  PREVIOUS: V245.45
+# CHANGES: SmartCut batch can run directly from an outro map without an intro map.
 # Full release history and test results reside in the separate change manifest.
 # ==============================================================================
-FACTORY_VERSION="V245.40"
+FACTORY_VERSION="V245.46"
 
 # ======================================================================
 # #MARKER: FACTORY DEVELOPMENT RULES
@@ -47,6 +47,8 @@ FACTORY_VERSION="V245.40"
 # Preserve established indentation and = = > informational prefixes.
 # Return goes to the contextual parent menu, not necessarily the last prompt.
 # MENUS: Keep selections single-digit wherever reasonably practical; group related operations.
+# DISCOVERY: Show immediate activity during long scans. Use counts when
+# the total is known without walking the tree again just to measure it.
 # LAZY ARTIFACTS: Discovery is read-only; create persistent artifacts only when an operation requires them.
 # Quote optional FFmpeg stream selectors to prevent shell glob expansion.
 # EXTEND: Improve existing helpers rather than duplicate their functions.
@@ -1593,6 +1595,7 @@ strip_workflow_prefixes() {
 
 		name="${name#SUBTOX_}"
 		name="${name#SUBPACKED_}"
+		name="${name#SUBCLEAN_}"
 		name="${name#BARFIX_}"
 
 		name="${name#RESCUE_}"
@@ -9444,12 +9447,44 @@ collection_detox_find_files() {
 	# Recursive scanning is for media, not Factory's own resources. Exclude
 	# intro_template and TOOLBOX directories (any level, any case), including
 	# their contents. Keep the original Detox report tree excluded as well.
-	# The exact same finder feeds BOTH planning passes and playlist review.
+	# Both planning passes use the same sorted, NUL-delimited inventory.
+	local counter="$2" path found=0 last_count=$SECONDS
 	find "$scan_root" \
 		\( -type d \( -iname 'intro_template' -o -iname 'toolbox' \) -o \
 		   -path "$scan_root/reports/COLLECTION_DETOX" \) -prune -o \
-		-type f -print0 \
-		| LC_ALL=C sort -z
+		-type f -print0 |
+	{
+		while IFS= read -r -d '' path; do
+			[[ $path == "$counter" ]] && continue
+			((found+=1))
+			if (( found == 1 || found % 128 == 0 || SECONDS != last_count )); then
+				printf '%s\n' "$found" > "$counter" || return 1
+				last_count=$SECONDS
+			fi
+			printf '%s\0' "$path" || return 1
+		done
+		printf '%s\n' "$found" > "$counter"
+	} | LC_ALL=C sort -z
+}
+
+collection_detox_discover() (
+    set -o pipefail
+    # Keep the spinner's batch counters local to this discovery process.
+    local counter
+    counter="$(mktemp -- "$2/.discovery.XXXXXXXX")" || return 1
+    trap 'rm -f -- "$counter"' EXIT
+    run_with_progress "Discovering Files" --count-file "$counter" collection_detox_find_files "$1" "$counter"
+)
+
+# Same count/total and compact elapsed display as recovery. Limit scrollback.
+collection_detox_progress() {
+    local label=$1 done_count=$2 total=$3
+    if (( done_count == 0 || done_count == total || SECONDS - last_progress >= 2 )); then
+        printf '%s = = > %s:%s %s%d/%d%s %sElapsed:%s %s%s%s\n' \
+            "$CYAN" "$label" "$NC" "$YELLOW" "$done_count" "$total" "$NC" \
+            "$CYAN" "$NC" "$YELLOW" "$(format_elapsed_compact "$((SECONDS - scan_started))")" "$NC" >&2
+        last_progress=$SECONDS
+    fi
 }
 
 collection_detox_is_supported_media_file() {
@@ -9485,9 +9520,52 @@ collection_detox_extract_epcode() {
 	local season episode
 
     if [[ "$s" =~ [sS]([0-9]{1,2})[eE]([0-9]{1,3}) ]]; then
-        local remainder="${s#*"${BASH_REMATCH[0]}"}"
+        local token="${BASH_REMATCH[0]}" remainder="${s#*"${BASH_REMATCH[0]}"}"
         local season_text="${BASH_REMATCH[1]}" episode_text="${BASH_REMATCH[2]}"
-        [[ ! "$remainder" =~ ^([0-9]|[-_.[:space:]]?[eE][0-9]) && ! "$remainder" =~ [Ss][0-9]{1,2}[Ee][0-9] ]] || return 1
+        # Pair recognition is limited to title-only DETOX. Keep CSV identity and
+        # whole-name matching on the original single-episode rules below.
+        if [[ ${2:-} == literal || ${2:-} == episode ]]; then
+            local head="${token%"$episode_text"}" second="" rendered="$token"
+            local digits="$episode_text$remainder"
+            # Work from the first S/E anchor. Four adjacent digits must be
+            # two consecutive two-digit numbers. Never split three digits.
+            if [[ $digits =~ ^([0-9]{2})([0-9]{2}) ]]; then
+                token="$head${BASH_REMATCH[0]}"
+                episode_text=${BASH_REMATCH[1]}
+                second=${BASH_REMATCH[2]}
+                (( 10#$second == 10#$episode_text + 1 )) || return 5
+            elif [[ $remainder =~ ^(-[eE]?|[eE])([0-9]{2,3}) ]]; then
+                token+="${BASH_REMATCH[0]}"
+                second=${BASH_REMATCH[2]}
+                (( 10#$second > 10#$episode_text )) || return 5
+            fi
+            remainder="${s#*"$token"}"
+            if [[ -n $second ]]; then
+                rendered="$head$episode_text-$second"
+                [[ ! $remainder =~ ^[[:alnum:]] ]] || return 5
+            fi
+            # Reject partial matches, extra endpoints and unsupported joins.
+            [[ ! $remainder =~ [sS][0-9]{1,2}[eE][0-9] ]] || return 1
+            local gap='[_.[:space:]-]*' join='([+&,]|[Aa][Nn][Dd])'
+            [[ ! $remainder =~ ^[0-9] &&
+               ! $remainder =~ ^${gap}${join}?${gap}[Ee]+${gap}[0-9] &&
+               ! $remainder =~ ^${gap}${join}${gap}[0-9] &&
+               ! $remainder =~ ^[_.[:space:]]*-${gap}[0-9] &&
+               ! $remainder =~ ^-?[Ee]+($|[-_.[:space:]]) ]] || return 5
+            if [[ ${2:-} == literal ]]; then
+                # Slice using the source spelling even if the output is shorter.
+                if (( $# >= 4 )); then
+                    local -n _matched_code=$3 _rendered_code=$4
+                    _matched_code=$token
+                    _rendered_code=$rendered
+                else
+                    printf '%s\n' "$token"
+                fi
+                return 0
+            fi
+        else
+            [[ ! "$remainder" =~ ^([0-9]|[-_.[:space:]]?[eE][0-9]) && ! "$remainder" =~ [Ss][0-9]{1,2}[Ee][0-9] ]] || return 1
+        fi
 		season="$((10#${season_text}))"
 		episode="$((10#${episode_text}))"
 		printf 'S%02dE%02d\n' "$season" "$episode"
@@ -10470,11 +10548,14 @@ PYEP
 collection_detox_scan_build_plan() {
 	local scan_root="$1"
 	local run_dir="$2"
+    local scope="${3:-0}" scope_skipped=0 scan_started last_progress index total scan_pid inventory_fd
+    local -a inventory=() media_files=()
+    [[ $scope == episode || $scope =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
 	local plan_file="$run_dir/detox_plan.csv"
 	local report_file="$run_dir/detox_report.txt"
 	local playlist_report="$run_dir/detox_playlist_impact.txt"
 
-	local file dir base stem ext new_stem new_base new_path
+	local file dir base stem ext new_stem new_base new_path row
 	local ep_code season show_prefix raw_title detoxed_title
 	local status reason notes source rules
 	local csv_file csv_status="NOT_FOUND"
@@ -10497,7 +10578,10 @@ collection_detox_scan_build_plan() {
 
     csv_file="$scan_root/episodes.csv"
     if [[ -n "$EP_PATH" && "${EP_PATH%/*}" == "$scan_root" ]]; then csv_file="$EP_PATH"; fi
-    if [[ -f "$csv_file" ]]; then
+    # Selective scopes clean existing names only. CSV rebuilds a whole stem.
+    if [[ $scope != 0 ]]; then
+        csv_status=DETOX_ONLY
+    elif [[ -f "$csv_file" ]]; then
         echo -e "${YE} = = > CSV titles apply to this folder only. Nested folders receive DETOX only.${NC}"
         if ask_yes_no " = = > Use episode titles from this folder? [1=yes | 2=detox only]: "; then
             episode_load "$csv_file" || return 1
@@ -10511,12 +10595,27 @@ collection_detox_scan_build_plan() {
         fi
     fi
 
-	printf '%s\n' "STATUS|OLD_PATH|NEW_PATH|SOURCE|REASON|NOTES" > "$plan_file"
+    scan_started=$SECONDS
+    last_progress=$SECONDS
+    exec {inventory_fd}< <(collection_detox_discover "$scan_root" "$run_dir") || return 1
+    scan_pid=$!
+    local read_ok=1
+    mapfile -d '' -t inventory <&"$inventory_fd" || read_ok=0
+    exec {inventory_fd}<&-
+    if ! wait "$scan_pid" || (( ! read_ok )); then
+        echo -e "${REB} = = > Discovery Incomplete. No Rename Plan Created.${NC}"
+        return 1
+    fi
+    total=${#inventory[@]}
+    printf '%s\n' "STATUS|OLD_PATH|NEW_PATH|SOURCE|REASON|NOTES" > "$plan_file" || return 1
 
 	# --------------------------------------------------------
 	# PASS 1: SCAN FILES AND BUILD SEASON SET
 	# --------------------------------------------------------
-	while IFS= read -r -d '' file; do
+    index=0
+    for file in "${inventory[@]}"; do
+        collection_detox_progress "Checking Files" "$index" "$total"
+        ((index+=1))
 		collection_detox_is_playlist_file "$file" && {
 			playlist_files+=("$file")
 			((playlists_found+=1)) || :
@@ -10530,26 +10629,29 @@ collection_detox_scan_build_plan() {
 		}
 
 		((scanned+=1)) || :
-
-		base="$(basename -- "$file")"
+        media_files+=("$file")
+		base="${file##*/}"
 		stem="${base%.*}"
 		if [[ -z "$detected_show_prefix" ]]; then
 			detected_show_prefix="$(collection_detox_build_show_prefix "$stem")"
 		fi
 
-		if ep_code="$(collection_detox_extract_epcode "$stem" 2>/dev/null)"; then
+		if ep_code="$(collection_detox_extract_epcode "$stem" "$scope" 2>/dev/null)"; then
 			season="${ep_code%%E*}"
 			file_seasons["$season"]=1
 			((sxxexx_found+=1)) || :
 		fi
-	done < <(collection_detox_find_files "$scan_root")
+    done
+    inventory=()
+    collection_detox_progress "Checking Files" "$index" "$total"
 
 	# --------------------------------------------------------
 	# PASS 2: BUILD PLAN
 	# --------------------------------------------------------
-	while IFS= read -r -d '' file; do
-		collection_detox_is_playlist_file "$file" && continue
-		collection_detox_is_supported_media_file "$file" || continue
+    index=0
+    for file in "${media_files[@]}"; do
+        collection_detox_progress "Planning Renames" "$index" "$scanned"
+        ((index+=1))
         if [[ "$file" == *"|"* || "$file" == *$'\n'* || "$file" == *$'\r'* ]]; then
             printf '%s = = > Unsupported plan path %q%s\n' "$YE" "$file" "$NC"
             continue
@@ -10564,7 +10666,25 @@ collection_detox_scan_build_plan() {
 		rules="detox applied"
 		new_stem=""
 
-		if ep_code="$(collection_detox_extract_epcode "$stem" 2>/dev/null)"; then
+        if [[ $scope != 0 ]]; then
+            if detox_scoped_stem new_stem "$stem" "$scope"; then
+                rules="detox from segment $scope"
+                if [[ $scope == episode ]]; then rules="detox after episode identifier"; fi
+                ((detox_only+=1))
+            else
+                case $? in
+                    2) reason=NO_SINGLE_EPISODE; notes="Missing or ambiguous SxxExx" ;;
+                    5) reason=INVALID_EPISODE_RANGE; notes="Ambiguous or unsupported episode range" ;;
+                    3) reason=MISSING_SEGMENT; notes="No segment $scope" ;;
+                    *) reason=EMPTY_OR_UNSAFE; notes="No usable title after cleanup" ;;
+                esac
+                ((scope_skipped+=1))
+                row="SKIPPED_SCOPE|$file||$source|$reason|$notes"
+                printf '%s\n' "$row" >> "$plan_file" || return 1
+                plan_rows+=("$row")
+                continue
+            fi
+		elif ep_code="$(collection_detox_extract_epcode "$stem" 2>/dev/null)"; then
 			season="${ep_code%%E*}"
 
 			if [[ "$dir" == "$scan_root" && "$csv_status" == "ACCEPTED" && -n "${csv_titles[$ep_code]:-}" && -n "${file_seasons[$season]:-}" ]]; then
@@ -10630,7 +10750,9 @@ collection_detox_scan_build_plan() {
 
 		plan_rows+=("$status|$file|$new_path|$source|$reason|$notes")
 
-	done < <(collection_detox_find_files "$scan_root")
+    done
+    media_files=()
+    collection_detox_progress "Planning Renames" "$index" "$scanned"
 
 	# --------------------------------------------------------
 	# PASS 3: PLAYLIST IMPACT SCAN
@@ -10649,10 +10771,16 @@ collection_detox_scan_build_plan() {
 		echo
 	} > "$playlist_report"
 
+    index=0
 	for file in "${playlist_files[@]}"; do
+        collection_detox_progress "Checking Playlists" "$index" "$playlists_found"
+        ((index+=1))
 		local plist_hits=0 old_base
 
 		for old_base in "${!basename_rewrite_map[@]}"; do
+            if (( SECONDS - last_progress >= 2 )); then
+                collection_detox_progress "Checking Playlists" "$((index-1))" "$playlists_found"
+            fi
 			if grep -Fq -- "$old_base" "$file" 2>/dev/null; then
 				((plist_hits+=1)) || :
 				((playlist_ref_hits+=1)) || :
@@ -10667,6 +10795,7 @@ collection_detox_scan_build_plan() {
 			echo "------------------------------------------------"
 		} >> "$playlist_report"
 	done
+    if (( playlists_found )); then collection_detox_progress "Checking Playlists" "$index" "$playlists_found"; fi
 
 	# --------------------------------------------------------
 	# HUMAN REPORT
@@ -10690,6 +10819,11 @@ collection_detox_scan_build_plan() {
 		echo
 		echo "Episode authority ($csv_file), root folder only:"
 		echo " $csv_status"
+        if [[ $scope == episode ]]; then
+            echo "DETOX Scope: After Episode Identifier (SxxExx)"
+        elif [[ $scope != 0 ]]; then
+            echo "DETOX Scope: From Segment $scope"
+        fi
 
 		echo
 		echo "CSV Rows Loaded:"
@@ -10726,7 +10860,11 @@ collection_detox_scan_build_plan() {
 		echo
 	} > "$report_file"
 
+    index=0
+    total=$(( ${#plan_rows[@]} + ${#unsupported_files[@]} ))
 	for row in "${plan_rows[@]}"; do
+        collection_detox_progress "Writing Report" "$index" "$total"
+        ((index+=1))
 		IFS='|' read -r status file new_path source reason notes <<< "$row"
 
 		{
@@ -10762,6 +10900,8 @@ collection_detox_scan_build_plan() {
 
 		if (( ${#unsupported_files[@]} > 0 )); then
 			for file in "${unsupported_files[@]}"; do
+                collection_detox_progress "Writing Report" "$index" "$total"
+                ((index+=1))
 				printf '%s\n' "$(factory_display_path "$file")"
 			done
 		else
@@ -10777,6 +10917,7 @@ collection_detox_scan_build_plan() {
 		echo "Pending Renames:        $pending"
 		echo "Skipped Exists:         $exists_count"
 		echo "Skipped Collisions:     $collision_count"
+        if [[ $scope != 0 ]]; then echo "Skipped By Scope:       $scope_skipped"; fi
 		echo "CSV Authority Matches:  $csv_matches"
 		echo "Detox-Only Changes:     $detox_only"
 		echo "Playlist Files Found:   $playlists_found"
@@ -10810,8 +10951,12 @@ collection_detox_scan_build_plan() {
 		echo "It only reports possible impact."
 	} >> "$report_file"
 
+    if (( total )); then collection_detox_progress "Writing Report" "$index" "$total"; fi
 	echo -e "${GREEN} = = > Collection Detox Scan Complete.${NC}"
 	echo -e "${CYAN} = = > Files Scanned:${NC} ${YELLOW}$scanned${NC}"
+    if (( scope_skipped )); then
+        echo -e "${YE} = = > Skipped By Scope:${NC} ${YELLOW}$scope_skipped${NC} ${CYAN}See Report For Details.${NC}"
+    fi
 	echo -e "${CYAN} = = > Pending Renames:${NC} ${YELLOW}$pending${NC}"
 	echo -e "${CYAN} = = > CSV Matches:${NC} ${YELLOW}$csv_matches${NC}"
 	echo -e "${CYAN} = = > Playlist Files:${NC} ${YELLOW}$playlists_found${NC}"
@@ -11098,10 +11243,43 @@ run_collection_detox_scan_only() {
 		return 1
 	}
 
+    local scope=0
+    echo
+    echo -e "${CYAN} = = > Recursive Collection DETOX Scope${NC}"
+    echo -e "${CYAN}     1)${NC} ${YELLOW}Entire Filename (Default)${NC}"
+    echo -e "${CYAN}     2)${NC} ${YELLOW}Begin At Segment Number${NC}"
+    echo -e "${CYAN}     3)${NC} ${YELLOW}Begin After Episode Identifier (SxxExx)${NC}"
+    echo -e "${CYAN}     0.)${NC} ${YELLOW}Return${NC}"
+    echo
+    echo -e "${CYAN} = = > Options 2 And 3 Protect The Prefix And Use Filenames Only.${NC}"
+    while true; do
+        printf '%s = = > Select Option [1-3 | Enter=1 | 0.=return]: %s' "$YELLOW" "$GREEN"
+        read -r choice || return 0
+        printf '%s\n' "$NC"
+        if is_exit_token "$choice"; then return 0; fi
+        case "$choice" in
+            1|"") break ;;
+            2)
+                echo -e "${CYAN} = = > Count From The Left. Underscores Separate Segments.${NC}"
+                echo -e "${CYAN} = = > Enter 4 To Keep Segments 1 Through 3 Exactly As Written.${NC}"
+                while true; do
+                    printf '%s = = > First Segment To Detox [1 or higher | 0.=return]: %s' "$YELLOW" "$GREEN"
+                    read -r scope || return 0
+                    printf '%s\n' "$NC"
+                    if is_exit_token "$scope"; then return 0; fi
+                    [[ $scope =~ ^[1-9][0-9]{0,8}$ ]] && break 2
+                    echo -e "${REB} = = > Invalid Segment Number.${NC}"
+                done
+                ;;
+            3) scope=episode; break ;;
+            *) echo -e "${REB} = = > Invalid Selection.${NC}" ;;
+        esac
+    done
+
 	run_root="${COLLECTION_DETOX_ROOT:-${FACTORY_HOME:-.}/reports/COLLECTION_DETOX}"
 	run_dir="$(collection_detox_make_run_dir "$run_root")" || { echo -e "${RE} = = > Cannot create report directory.${NC}"; pause; return 0; }
 
-    collection_detox_scan_build_plan "$scan_root" "$run_dir" || { pause; return 0; }
+    collection_detox_scan_build_plan "$scan_root" "$run_dir" "$scope" || { pause; return 0; }
 
 	if ask_yes_no " = = > Review Collection Detox Reports Now? (y/n or 1/2): "; then
 		collection_detox_review_menu "$run_dir" "$scan_root"
@@ -17437,19 +17615,20 @@ run_subtox_standard_rename() {
 # Follow the manual picker's comma/space convention. Reject a bad list as a unit.
 detox_pick_rows() {
     local -n picks=$1
-    local total=$2 raw token index
+    local total=$2 noun="${3:-File}" raw token index examples="e.g. 1 4 7 or 1,4,7"
+    if [[ $noun != File ]]; then examples="spaces or commas"; fi
     local -a tokens=()
     local -A seen=()
     while true; do
         picks=()
         seen=()
         factory_restore_terminal
-        printf '%s = = > File Numbers [1-%d, e.g. 1 4 7 or 1,4,7 | 0.=return]: %s' "$YELLOW" "$total" "$GREEN"
+        printf '%s = = > %s Numbers [1-%d, %s | 0.=return]: %s' "$YELLOW" "$noun" "$total" "$examples" "$GREEN"
         IFS=$' \t' read -r raw || return 1
         printf '%s\n' "$NC"
         if is_exit_token "$raw"; then return 1; fi
         if [[ ! $raw =~ ^[0-9]+(([[:space:]]*,[[:space:]]*|[[:space:]]+)[0-9]+)*$ ]]; then
-            echo -e "${REB} = = > Invalid File Selection. Try Again.${NC}"
+            echo -e "${REB} = = > Invalid ${noun} Selection. Try Again.${NC}"
             continue
         fi
         IFS=$' \t' read -r -a tokens <<< "${raw//,/ }"
@@ -17464,12 +17643,50 @@ detox_pick_rows() {
             picks+=("$index")
         done
         (( ${#picks[@]} )) && return 0
-        echo -e "${REB} = = > Invalid File Selection. Try Again.${NC}"
+        echo -e "${REB} = = > Invalid ${noun} Selection. Try Again.${NC}"
     done
 }
 
+# #MARKER: SHARED DIRECT / RECURSIVE DETOX SEGMENTS
+# Assign the result only after cleaning the unprotected suffix.
+detox_scoped_stem() {
+    local -n result_stem=$1
+    local stem=$2 segment=$3 prefix="" input_code cleaned i
+    if [[ $segment == episode ]]; then
+        local output_code
+        collection_detox_extract_epcode "$stem" literal input_code output_code || {
+            if (( $? == 5 )); then return 5; fi
+            return 2
+        }
+        prefix="${stem%%"$input_code"*}"
+        stem="${stem#"$prefix$input_code"}"
+        prefix+="$output_code"
+        # Keep existing underscore runs and hyphen joins. Convert dot/space
+        # separators to a single underscore using the standard title cleanup.
+        if [[ $stem =~ ^([_-]+) ]]; then
+            prefix+="${BASH_REMATCH[1]}"
+            stem="${stem#"${BASH_REMATCH[1]}"}"
+        else
+            prefix+="_"
+        fi
+    else
+        # Retain separators byte-for-byte, including runs of underscores.
+        for ((i=1; i<segment; i++)); do
+            [[ $stem == *_* ]] || return 3
+            prefix+="${stem%%_*}_"
+            stem="${stem#*_}"
+        done
+    fi
+    if [[ $stem == *$'\n'* ]] || ! cleaned="$(detox_title "$stem")" ||
+       ! cleaned="$(collection_detox_titlecase_words "$cleaned")" ||
+       [[ -z $cleaned || $cleaned == */* ]]; then
+        return 4
+    fi
+    result_stem="$prefix$cleaned"
+}
+
 run_subtox_direct_detox() {
-    local choice file new_name stem ext prefix segment i cleaned
+    local choice file new_name stem ext segment i cleaned_stem
     local skipped=0 changed=0
     local -a originals=() proposed=() picks_list=() chosen=() changes=() rows=()
     echo -e "${CYAN} = = > DIRECT DETOX   |   Extensions Stay Intact${NC}"
@@ -17509,23 +17726,11 @@ run_subtox_direct_detox() {
         if [[ $segment == p ]]; then
             new_name="${stem//./_}.$ext"
         else
-            prefix=""
-            # Retain separators byte-for-byte, including runs of underscores.
-            for ((i=1; i<segment; i++)); do
-                if [[ $stem != *_* ]]; then
-                    ((skipped+=1))
-                    continue 2
-                fi
-                prefix+="${stem%%_*}_"
-                stem="${stem#*_}"
-            done
-            if [[ $stem == *$'\n'* ]] || ! cleaned="$(detox_title "$stem")" ||
-               ! cleaned="$(collection_detox_titlecase_words "$cleaned")" ||
-               [[ -z $cleaned || $cleaned == */* ]]; then
+            if ! detox_scoped_stem cleaned_stem "$stem" "$segment"; then
                 ((skipped+=1))
                 continue
             fi
-            new_name="$prefix$cleaned.$ext"
+            new_name="$cleaned_stem.$ext"
         fi
         [[ "$file" == "$new_name" ]] && continue
         originals+=("$file")
@@ -17613,6 +17818,168 @@ run_subtox_direct_detox() {
     return 0
 }
 
+# ============================================================
+# #MARKER: SYMBOLIC LINK PORTABILITY SCAN
+# ============================================================
+# This is a read-only preflight. A regular file inventory cannot distinguish
+# links from their targets or account for dangling links and directory links.
+# Send plain text to the optional report and theme colors to the terminal.
+factory_scan_symbolic_links() {
+    local drive_display cwd_display
+    drive_display="$(get_drive_display .)"
+    cwd_display="$(trim_working_path_display "$PWD" 3 directory)"
+    python3 -IS - "$CYAN" "$YELLOW" "$BW" "$GR" "$YE" "$RE" "$NC" "$drive_display" "$cwd_display" <<'PYLINKS'
+import errno, os, stat, sys
+cyan, yellow, white, good, warn, red, reset, drive, folder = sys.argv[1:]
+counts = dict(links=0, broken=0, unresolved=0, errors=0)
+ancestors = set()
+
+def show(*pieces):
+    print(''.join(text for color,text in pieces))
+    print(''.join(color+text+reset for color,text in pieces), file=sys.stderr)
+
+def problem(path, reason):
+    counts['errors'] += 1
+    show((red,' = = > [SCAN ERROR] '),(yellow,repr(path)),(white,'  '+reason))
+
+def inspect_link(fd, name, path):
+    counts['links'] += 1
+    try:
+        target = os.readlink(name, dir_fd=fd)
+    except OSError as exc:
+        problem(path, exc.strerror)
+        return
+    try:
+        # Stat checks the destination, but the walk never enters it through a link.
+        mode = os.stat(name, dir_fd=fd).st_mode
+        kind = 'DIRECTORY' if stat.S_ISDIR(mode) else 'FILE' if stat.S_ISREG(mode) else 'SPECIAL'
+        color = warn
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            kind, color = 'BROKEN', red
+            counts['broken'] += 1
+        else:
+            kind = 'LOOP OR TOO MANY LINKS' if exc.errno == errno.ELOOP else 'UNVERIFIED: '+exc.strerror
+            color = red
+            counts['unresolved'] += 1
+    # Stack the target on a fixed margin so deep link paths never shift the arrow.
+    if counts['links']==1:
+        show((cyan,' = = > Relative Targets Start At The Folder Containing Each Link.'))
+    show((color,' = = > ['+kind+'] '),(yellow,repr(path)))
+    show((cyan,'       --> '),(white,repr(target)))
+
+def visit(fd, folder):
+    info = os.fstat(fd)
+    key = (info.st_dev,info.st_ino)
+    if key in ancestors:
+        problem(folder,'Directory cycle')
+        return
+    ancestors.add(key)
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                path = os.path.join(folder,entry.name)
+                try:
+                    if entry.is_symlink():
+                        inspect_link(fd,entry.name,path)
+                    elif entry.is_dir(follow_symlinks=False):
+                        child = os.open(entry.name,os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,dir_fd=fd)
+                        try:
+                            visit(child,path)
+                        finally:
+                            os.close(child)
+                except OSError as exc:
+                    problem(path,exc.strerror)
+    finally:
+        ancestors.remove(key)
+
+try:
+    # Keep full scan context in the plain report. Shorten only the screen path.
+    print(' = = > Scan Root: '+repr(os.getcwd()))
+    def visible(text):
+        return ''.join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
+    print(cyan+' = = > Scan Root: '+reset+white+'['+yellow+visible(drive)+white+'] '+yellow+visible(folder)+reset,file=sys.stderr)
+    root = os.open('.',os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        visit(root,'.')
+    finally:
+        os.close(root)
+except OSError as exc:
+    problem('.',exc.strerror)
+except RecursionError:
+    problem('.','Directory depth exceeded the scan limit.')
+except KeyboardInterrupt:
+    sys.exit(130)
+show((cyan,' = = > Symbolic Links: '),(warn if counts['links'] else white,str(counts['links'])),
+     (cyan,'  |  Broken: '),(red if counts['broken'] else white,str(counts['broken'])),
+     (cyan,'  |  Unresolved: '),(red if counts['unresolved'] else white,str(counts['unresolved'])),
+     (cyan,'  |  Scan Errors: '),(red if counts['errors'] else white,str(counts['errors'])))
+if counts['errors'] or counts['unresolved']:
+    show((red,' = = > Scan Incomplete. Review The Entries Above Before Copying.'))
+elif not counts['links']:
+    show((good,' = = > No Symbolic Links Found.'))
+if counts['links']:
+    show((warn,' = = > A Destination Without Link Support May Stop The Copy Even For Valid Links.'))
+    show((cyan,' = = > To Skip Links, Preview With rsync From This Folder To A Folder Outside This Tree:'))
+    show((white,"       rsync -r --no-links --ignore-existing --dry-run --itemize-changes -- ./ '/path/to/destination/'"))
+    show((cyan,' = = > Replace The Destination First. Remove --dry-run Only After Reviewing The Preview.'))
+    show((warn,' = = > Existing Files Are Skipped. Content Accessible Only Through A Link Is Omitted.'))
+PYLINKS
+}
+
+# The general menu helper strips spaces and does not distinguish EOF.
+# Only an explicit 1 may write an inventory. 0. or q returns to its menu.
+factory_confirm_inventory_write() {
+    local choice
+    printf '%s     1)%s %s%s%s\n' "$CYAN" "$NC" "$YELLOW" "$1" "$NC"
+    echo -e "${CYAN}     0.)${NC} ${YELLOW}Return Without Saving${NC}"
+    while true; do
+        factory_restore_terminal
+        printf '%s = = > Choose [1 | 0.=return]: %s' "$YELLOW" "$GREEN"
+        if ! IFS=$' \t' read -r choice; then printf '%s\n' "$NC"; return 1; fi
+        printf '%s\n' "$NC"
+        if is_exit_token "$choice"; then return 1; fi
+        [[ $choice == 1 ]] && return 0
+        echo -e "${REB} = = > Invalid Selection.${NC}"
+    done
+}
+
+run_symbolic_link_scan() {
+    local report out
+    clear
+    echo -e "${CYAN}========== SYMBOLIC LINK SCAN BEFORE COPYING ==========${NC}"
+    echo -e "${CYAN} = = > Scanning This Folder And All Subfolders. No Links Will Be Changed.${NC}"
+    if ! report="$(factory_scan_symbolic_links)"; then
+        echo -e "${RE} = = > Scan Interrupted Or Failed. No Report Written.${NC}"
+        pause || :
+        return 0
+    fi
+    if ! out="$(next_available_output_path symbolic_links.txt)"; then
+        echo -e "${YE} = = > Could Not Select A Report Filename.${NC}"
+        pause || :
+        return 0
+    fi
+    echo
+    factory_filename_line "${CYAN} = = > Output File:${NC} " "$out" "$BW"
+    factory_confirm_inventory_write "Save Scan Report" || return 0
+    if factory_require_vacant "$out" && printf '%s\n' "$report" | python3 -IS -c '
+import os, sys
+try:
+    data=sys.stdin.buffer.read()
+    with open(sys.argv[1],"xb") as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+except OSError:
+    sys.exit(1)
+' "$out"; then
+        factory_filename_line "${GR} = = > Scan Report Saved:${NC} " "$out" "$BW"
+    else
+        echo -e "${RE} = = > Could Not Save A Complete Scan Report:${NC} ${BW}$out${NC}"
+    fi
+    pause || :
+}
+
 # =========================
 # #MARKER: RECOVERY DIRECTORY FILE LIST EXPORT
 # =========================
@@ -17631,6 +17998,7 @@ export_recovery_directory_file_list() {
 
 	out="$(next_available_output_path "$base")" || return 1
 	factory_filename_line "${CYAN} = = > Output File:${NC} " "$out"
+    factory_confirm_inventory_write "Write File List" || return 2
 	# Capture the scan so find/sort failures cannot yield partial inventories.
 	if ! scan_file="$(mktemp)"; then
 		echo -e "${REB} = = > Could Not Create Inventory Scan File.${NC}"
@@ -17681,8 +18049,8 @@ run_recovery_directory_file_list_menu() {
 		choice="${choice//[[:space:]]/}"
 		if is_exit_token "$choice"; then return 0; fi
 		case "$choice" in
-			1) export_recovery_directory_file_list root || : ;;
-			2) export_recovery_directory_file_list recursive || : ;;
+			1) export_recovery_directory_file_list root || { if (( $? == 2 )); then continue; fi; } ;;
+			2) export_recovery_directory_file_list recursive || { if (( $? == 2 )); then continue; fi; } ;;
 			*) echo -e "${REB} = = > Invalid Selection.${NC}" ;;
 		esac
 		pause
@@ -17997,15 +18365,15 @@ run_subtox_rename_menu() {
 		echo -e "${CYAN}             RENAME / DETOX FILE TOOLS          ${NC}"
 		echo -e "${CYAN}================================================${NC}"
 		echo
-		echo -e "${YELLOW}     1) Rename Using Detected Pattern In Filenames${NC}"
-        echo -e "${YELLOW}     2) Filename Portability Audit (Read Only)${NC}"
-		echo -e "${YELLOW}     3) Detox Existing File Names In This Folder${NC}"
-        echo -e "${YELLOW}     5) Recursive Collection DETOX / Review / Undo${NC}"
-        echo -e "${YELLOW}     6) Testing Grounds / Filename and Rescue Tests${NC}"
+		echo -e "${CYAN}     1)${NC} ${YELLOW}Rename Using Detected Pattern In Filenames${NC}"
+        echo -e "${CYAN}     2)${NC} ${YELLOW}Filename Portability Audit (Read Only)${NC}"
+		echo -e "${CYAN}     3)${NC} ${YELLOW}Detox Existing File Names In This Folder${NC}"
+        echo -e "${CYAN}     4)${NC} ${YELLOW}Recursive Collection DETOX / Review / Undo${NC}"
+        echo -e "${CYAN}     5)${NC} ${YELLOW}Testing Grounds / Filename and Rescue Tests${NC}"
 		echo
-		echo -e "${YELLOW}     0.) Return${NC}"
+		echo -e "${CYAN}     0.)${NC} ${YELLOW}Return${NC}"
 		echo
-		echo -ne "${YELLOW} = = > Select Option [1-3,5-6 | 0.=return]: ${NC}${GREEN}"
+		echo -ne "${YELLOW} = = > Select Option [1-5 | 0.=return]: ${NC}${GREEN}"
 		read -r rename_choice
 		rename_choice="${rename_choice//[[:space:]]/}"
 		echo -e "${NC}"
@@ -18018,8 +18386,8 @@ run_subtox_rename_menu() {
         1) factory_require_tools "Standard rename" python3 awk sed grep || continue ;;
         2) factory_require_tools "Portability audit" python3 || continue ;;
         3) factory_require_tools "Direct Detox" python3 || continue ;;
-        5) factory_require_tools "Collection Detox" python3 awk sed grep sha256sum || continue ;;
-        6) factory_require_tools "Testing Grounds" python3 || continue ;;
+        4) factory_require_tools "Collection Detox" python3 awk sed grep sha256sum find sort mktemp || continue ;;
+        5) factory_require_tools "Testing Grounds" python3 || continue ;;
     esac
 		case "$rename_choice" in
 			1)
@@ -18032,13 +18400,9 @@ run_subtox_rename_menu() {
 				run_subtox_direct_detox "${vids[@]}"
 				;;
 			4)
-                echo -e "${CYAN} = = > CSV / Naming Authority Tools moved to Main > 3 > 4.${NC}"
-                pause
-				;;
-			5)
 				run_collection_detox_scan_only
 				;;
-            6) factory_testing_grounds ;;
+            5) factory_testing_grounds ;;
 			*)
 				echo
 				echo -e "${REB} = = > Invalid Selection.${NC}"
@@ -18938,6 +19302,7 @@ finalize_strip_prefix_from_name_by_group() {
 				name="${name#BARFIX_}"
 				name="${name#SUBTOX_}"
 				name="${name#SUBPACKED_}"
+				name="${name#SUBCLEAN_}"
 				;;
 
 			RESCUE)
@@ -19071,7 +19436,7 @@ finalize_strip_workflow_prefixes() {
 		echo -e "${YELLOW} = = > Prefixes Are Workflow Identity Until You Are Truly Done With The Folder.${NC}"
 		echo
 		echo -e "${YELLOW}     1) Normal Workflow Prefixes${NC}"
-		echo -e "${CYAN}        SMC_ / PILOT_ / BARFIX_ / SUBTOX_ / SUBPACKED_${NC}"
+		echo -e "${CYAN}        SMC_ / PILOT_ / BARFIX_ / SUBTOX_ / SUBPACKED_ / SUBCLEAN_${NC}"
 		echo
 		echo -e "${YELLOW}     2) Rescue / Test Prefixes${NC}"
 		echo -e "${CYAN}        REKEY_ / RESCUE_ / PILOT_RESCUE_ / REMUX_ / AUDIOFIX_ / TIMEPRESS_ / AUDIOLEVEL_${NC}"
@@ -22222,14 +22587,16 @@ run_title_subtitle_menu() {
         echo -e "${CYAN}        FILENAME REPAIR / SUBTITLEZ TOOLS        ${NC}"
         echo -e "${CYAN}================================================${NC}"
         echo
-        echo -e "${YELLOW}     1) Rename / Detox File Tools${NC}"
-        echo -e "${YELLOW}     2) Subtitlez Operations${NC}"
-        echo -e "${YELLOW}     3) Preen Filename Adjustments / SxxExx Injector${NC}"
-        echo -e "${YELLOW}     4) CSV / Naming Authority Tools${NC}"
+        echo -e "${CYAN}     1)${NC} ${YELLOW}Rename / Detox File Tools${NC}"
+        echo -e "${CYAN}     2)${NC} ${YELLOW}Subtitlez Operations${NC}"
+        echo -e "${CYAN}     3)${NC} ${YELLOW}Preen Filename Adjustments / SxxExx Injector${NC}"
+        echo -e "${CYAN}     4)${NC} ${YELLOW}CSV / Naming Authority Tools${NC}"
+        echo -e "${CYAN}     5)${NC} ${YELLOW}Export Directory File List${NC}"
+        echo -e "${CYAN}     6)${NC} ${YELLOW}Scan For Symbolic Links Before Copying${NC}"
         echo
-        echo -e "${YELLOW}     0.) Return${NC}"
+        echo -e "${CYAN}     0.)${NC} ${YELLOW}Return${NC}"
         echo
-        prompt_menu_choice " = = > Choose [1-4 | 0.=return]: " ts_choice
+        prompt_menu_choice " = = > Choose [1-6 | 0.=return]: " ts_choice
         if is_exit_token "$ts_choice"; then return 0; fi
     case "$ts_choice" in
         2) factory_require_tools "Subtitle operations" python3 awk sed grep ffmpeg ffprobe || continue ;;
@@ -22240,6 +22607,10 @@ run_title_subtitle_menu() {
             2) run_subtitlez_menu ;;
             3) run_preen ;;
             4) run_subtox_csv_menu ;;
+            5) factory_require_tools "File listing" python3 find sort mktemp || continue
+               run_recovery_directory_file_list_menu ;;
+            6) factory_require_tools "Symbolic link scan" python3 || continue
+               run_symbolic_link_scan ;;
             *) echo -e "${REB} = = > Invalid Selection.${NC}"; pause ;;
         esac
     done
@@ -22263,18 +22634,20 @@ run_subtitlez_menu() {
         echo -e "${YE} = = > External Subtitle Work Is Safest On ORIGINAL/OEM Files.${NC}"
         echo -e "${YE} = = > After SmartCut Trims, Original Subtitles May No Longer Match.${NC}"
         echo
-        echo -e "${YELLOW}     1) Pack External Subtitles${NC}"
-        echo -e "${YELLOW}     2) Extract Internal Subtitles (Codec-Aware)${NC}"
-        echo -e "${YELLOW}     3) Extract And Convert Text Subtitles To SRT${NC}"
+        echo -e "${CYAN}     1)${NC} ${YELLOW}Pack External Subtitles${NC}"
+        echo -e "${CYAN}     2)${NC} ${YELLOW}Extract Internal Subtitles (Codec-Aware)${NC}"
+        echo -e "${CYAN}     3)${NC} ${YELLOW}Extract And Convert Text Subtitles To SRT${NC}"
+        echo -e "${CYAN}     4)${NC} ${YELLOW}Remove / Selectively Retain Embedded Subtitles${NC}"
         echo
-        echo -e "${YELLOW}     0.) Return${NC}"
+        echo -e "${CYAN}     0.)${NC} ${YELLOW}Return${NC}"
         echo
-        prompt_menu_choice " = = > Choose [1-3 | 0.=return]: " subtitle_choice
+        prompt_menu_choice " = = > Choose [1-4 | 0.=return]: " subtitle_choice
         if is_exit_token "$subtitle_choice"; then return 0; fi
         case "$subtitle_choice" in
             1) run_subtox_pack ;;
             2) run_subtox_extract ;;
             3) run_subtox_extract_srt ;;
+            4) run_subtox_tracks remove ;;
             *) echo -e "${REB} = = > Invalid Selection.${NC}"; pause ;;
         esac
     done
@@ -22855,17 +23228,9 @@ except (ValueError, TypeError, KeyError) as exc:
 #   ssa                 -> ssa
 #   webvtt              -> vtt
 #   hdmv_pgs_subtitle   -> sup
-#   dvd_subtitle        -> sub
+#   dvd_subtitle        -> mks (bitmap in Matroska)
 # ================================================================
 run_subtox_extract() {
-	local -a vids=()
-	local file base stem out_dir
-	local stream_count
-	local idx codec lang ext out
-	local extracted_count=0
-	local failed_count=0
-	local skipped_count=0
-
 	clear
 	echo -e "${CYAN}============================================================${NC}"
 	echo -e "${CYAN}          SUBTOX :: CODEC-AWARE SUBTITLE EXTRACT             ${NC}"
@@ -22873,7 +23238,7 @@ run_subtox_extract() {
 	echo
 	echo -e "${CYAN} = = > This tool extracts internal subtitle streams.${NC}"
 	echo -e "${CYAN} = = > Text subtitles stay text:${NC} ${GREEN}srt / ass / ssa / vtt${NC}"
-	echo -e "${CYAN} = = > Bitmap subtitles stay bitmap:${NC} ${GREEN}sup / sub${NC}"
+	echo -e "${CYAN} = = > Bitmap subtitles stay bitmap:${NC} ${GREEN}sup / mks${NC}"
 	echo -e "${YE} = = > NOTE:${NC} ${YELLOW}Bitmap subtitles are NOT OCR-converted into SRT.${NC}"
 	echo
 
@@ -22889,149 +23254,523 @@ run_subtox_extract() {
 		return 1
 	fi
 
-	shopt -s nullglob nocaseglob
-	vids=(*.lrv *.mkv *.mp4 *.avi *.mov *.mpg *.mpeg *.ts *.m4v *.ogv *.flv *.3gp *.divx *.webm *.xvid *.wmv)
-    factory_filter_media vids
-	shopt -u nocaseglob
-
-	if (( ${#vids[@]} == 0 )); then
-		echo -e "${YE} = = > No Local Video Files Found.${NC}"
-		pause
-		return 0
-	fi
-
-	echo -e "${CYAN} = = > Video Files Found:${NC} ${YELLOW}${#vids[@]}${NC}"
-	echo -e "${CYAN} = = > Output Root:${NC} ${GREEN}subs_extracted/${NC}"
-	echo
-
-	if ! ask_yes_no " = = > Extract internal subtitles now? [1=yes | 2=no]: "; then
-		echo -e "${YE} = = > Subtitle extraction canceled.${NC}"
-		pause
-		return 0
-	fi
-
-	mkdir -p "subs_extracted"
-
-	for file in "${vids[@]}"; do
-		[[ -f "$file" ]] || continue
-
-		base="$(basename -- "$file")"
-		stem="${base%.*}"
-		out_dir="subs_extracted/$stem"
-
-		echo
-		echo -e "${CYAN}------------------------------------------------------------${NC}"
-		factory_filename_line "${CYAN} = = > Extracting From:${NC} " "$file"
-
-		stream_count="$(
-			ffprobe -v error \
-				-select_streams s \
-				-show_entries stream=index \
-				-of csv=p=0 \
-				-- "$file" 2>/dev/null | wc -l | awk '{print $1}'
-		)"
-
-		stream_count="${stream_count:-0}"
-
-		echo -e "${CYAN} = = > Subtitle Streams Found:${NC} ${YELLOW}$stream_count${NC}"
-
-		if (( stream_count == 0 )); then
-			echo -e "${YE} = = > No Subtitle Streams. Skipping.${NC}"
-			((skipped_count+=1)) || :
-			continue
-		fi
-
-		mkdir -p -- "$out_dir"
-
-		for ((idx=0; idx<stream_count; idx++)); do
-			codec="$(
-				ffprobe -v error \
-					-select_streams "s:$idx" \
-					-show_entries stream=codec_name \
-					-of default=noprint_wrappers=1:nokey=1 \
-					-- "$file" 2>/dev/null | head -n 1
-			)"
-
-			lang="$(
-				ffprobe -v error \
-					-select_streams "s:$idx" \
-					-show_entries stream_tags=language \
-					-of default=noprint_wrappers=1:nokey=1 \
-					-- "$file" 2>/dev/null | head -n 1
-			)"
-
-			codec="${codec:-unknown}"
-			lang="${lang:-und}"
-			lang="${lang//[^A-Za-z0-9_-]/_}"
-
-			case "$codec" in
-				subrip)
-					ext="srt"
-					;;
-				ass)
-					ext="ass"
-					;;
-				ssa)
-					ext="ssa"
-					;;
-				webvtt)
-					ext="vtt"
-					;;
-				hdmv_pgs_subtitle)
-					ext="sup"
-					;;
-				dvd_subtitle)
-					ext="sub"
-					;;
-				*)
-					ext="sub"
-					;;
-			esac
-
-			out="$out_dir/$(printf 'track%02d_%s_%s.%s' "$idx" "$lang" "$codec" "$ext")"
-
-			echo -e "${CYAN} = = > Track:${NC} ${YELLOW}$idx${NC} ${CYAN}| Codec:${NC} ${YELLOW}$codec${NC} ${CYAN}| Lang:${NC} ${YELLOW}$lang${NC}"
-			factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
-
-    factory_require_vacant "$out" || continue
-
-			if ffmpeg -nostdin -hide_banner -loglevel error -n \
-				-i "$file" \
-				-map "0:s:$idx" \
-				-c:s copy \
-				"$out"; then
-
-				if [[ -s "$out" ]]; then
-					echo -e "${GR} = = > Extracted:${NC} ${GREEN}$out${NC}"
-					((extracted_count+=1)) || :
-				else
-					echo -e "${YE} = = > Empty Output Removed:${NC} ${YELLOW}$out${NC}"
-					rm -f -- "$out"
-					((failed_count+=1)) || :
-				fi
-			else
-				echo -e "${REB} = = > Extract Failed:${NC} ${YELLOW}$file track $idx${NC}"
-				rm -f -- "$out"
-				((failed_count+=1)) || :
-			fi
-		done
-
-		echo -e "${CYAN} = = > Extract Folder:${NC} ${GREEN}$out_dir${NC}"
-	done
-
-	echo
-	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN}              SUBTOX EXTRACTION SUMMARY                    ${NC}"
-	echo -e "${CYAN}============================================================${NC}"
-	echo -e "${CYAN} = = > Extracted Streams:${NC} ${GREEN}$extracted_count${NC}"
-	echo -e "${CYAN} = = > Failed Streams:${NC} ${YELLOW}$failed_count${NC}"
-	echo -e "${CYAN} = = > Files With No Subs:${NC} ${YELLOW}$skipped_count${NC}"
-	echo -e "${CYAN} = = > Output Root:${NC} ${GREEN}subs_extracted/${NC}"
-	echo
-
-	pause
-	return 0
+    run_subtox_tracks extract
 }
+
+# #MARKER: SUBTOX SHARED SUBTITLE SELECTION AND VERIFICATION
+# No implicit destructive default. Blank input cancels the choice.
+subtox_choose() {
+    local -n answer_ref=$1
+    shift
+    local number=0 label subtox_reply options=1
+    for label in "$@"; do
+        ((number+=1))
+        printf '%s     %d)%s %s%s%s\n' "$CYAN" "$number" "$NC" "$YELLOW" "$label" "$NC"
+    done
+    echo -e "${CYAN}     0.)${NC} ${YELLOW}Return${NC}"
+    if (( number > 1 )); then options="1-$number"; fi
+    while true; do
+        prompt_menu_choice " = = > Choose [$options | 0.=return]: " subtox_reply
+        if [[ -z "$subtox_reply" ]] || is_exit_token "$subtox_reply"; then return 1; fi
+        if [[ "$subtox_reply" =~ ^[1-9]$ ]] && (( subtox_reply <= number )); then
+            answer_ref=$subtox_reply
+            return 0
+        fi
+        echo -e "${REB} = = > Invalid Selection.${NC}"
+    done
+}
+
+# Probe once for the preview. The track ordinal belongs to THIS source only.
+# Compact/CSV stream output can contain title separators or embedded newlines.
+subtox_inventory() {
+    python3 -IS - "$1" <<'PYTRACKS'
+import json, re, subprocess, sys
+try:
+    result = subprocess.run(['ffprobe','-v','error','-select_streams','s','-show_streams',
+                             '-of','json','--',sys.argv[1]], capture_output=True, check=True)
+    if result.stderr: raise ValueError()
+    for i, stream in enumerate(json.loads(result.stdout)['streams']):
+        tags = stream.get('tags', {})
+        lang = (tags.get('language') or 'und').lower()
+        codec = stream.get('codec_name','unknown')
+        if not re.fullmatch('[a-z0-9_-]+',lang) or not re.fullmatch('[a-z0-9_]+',codec):
+            raise ValueError()
+        title = ''.join(c if c.isprintable() else ' ' for c in tags.get('title',''))
+        flags = [k for k in ('default','forced','hearing_impaired') if stream.get('disposition',{}).get(k)]
+        print(i,codec,lang,' '.join([title]+flags).strip() or '-',sep='|')
+except (ValueError, KeyError, OSError, subprocess.CalledProcessError):
+    sys.exit(1)
+PYTRACKS
+}
+
+# Probe the actual packets. A subtitle can extend a 45-minute MKV to 90 minutes.
+# The normal retention guard cannot approve deliberate reductions in track count.
+subtox_check_packets() {
+    python3 -IS - "$1" "$2" 3<<<"$3" 4<<<"${4:-}" <<'PYCHECK'
+import json, os, sys
+def load(fd):
+    doc = json.load(os.fdopen(fd))
+    if not doc['complete']: raise ValueError()
+    return doc
+def require(value):
+    if not value: raise ValueError()
+try:
+    mode, selection = sys.argv[1:]
+    source = load(3)
+    subs = [s for s in source['streams'] if s['kind']=='subtitle']
+    if mode == 'inspect': sys.exit(0)
+    if mode == 'count':
+        count = subs[int(selection)]['packets']
+        require(count > 0)
+        print(count)
+        sys.exit(0)
+    product = load(4)
+    drop = set(map(int,selection.split(',')))
+    require(drop and min(drop)>=0 and max(drop)<len(subs))
+    omitted = {subs[i]['index'] for i in drop}
+    before = [s for s in source['streams'] if s['index'] not in omitted]
+    after = product['streams']
+    require(len(before)==len(after))
+    def origin(doc):
+        return min(s['first'] for s in doc['streams'] if s['kind'] in ('video','audio'))
+    shift = origin(product)-origin(source)
+    require(len(source['chapters'])==len(product['chapters']))
+    for x,y in zip(source['chapters'],product['chapters']):
+        for key in ('start_time','end_time'):
+            require(abs(float(y[key])-float(x[key])-shift) <= .100)
+    for kind in {s['kind'] for s in before}:
+        a = [s for s in before if s['kind']==kind]
+        b = [s for s in after if s['kind']==kind]
+        require(len(a)==len(b))
+        for x,y in zip(a,b):
+            for key in ('codec','channels','rate','language','title','default','forced','packets'):
+                require(x[key]==y[key])
+            require(not y['corrupt'])
+            if kind in ('video','audio'):
+                require(x['packets'] and x['end'] is not None and y['end'] is not None)
+            if kind in ('video','audio','subtitle') and x['packets']:
+                for key in ('first','end'):
+                    require(abs(y[key]-x[key]-shift) <= .100)
+except (ValueError, TypeError, IndexError, KeyError, OSError):
+    sys.exit(1)
+PYCHECK
+}
+
+subtox_stamp() {
+    [[ -f $1 && ! -L $1 && -s $1 ]] && stat -c '%d:%i:%s:%y:%z' -- "$1"
+}
+
+# Record only files actually published by this run. Never sweep the directory.
+subtox_copy_track() {
+    local file=$1 idx=$2 codec=$3 lang=$4 packets=$5
+    local stem=${file%.*} out_dir ext out expected actual temp stamp
+    local -a mux=()
+    out_dir="subs_extracted/$stem"
+    [[ -n $stem && $stem != . && $stem != .. && ! -L subs_extracted && ! -L $out_dir ]] || return 1
+    expected=$(subtox_check_packets count "$idx" "$packets") || return 1
+    case "$codec" in
+        subrip) ext=srt ;;
+        ass) ext=ass ;;
+        ssa) ext=ssa ;;
+        webvtt) ext=vtt ;;
+        hdmv_pgs_subtitle) ext=sup ;;
+        # FFmpeg's .sub muxer is MicroDVD text, not DVD bitmap. Preserve
+        # DVD packets and codec-private data in a subtitle-only Matroska.
+        dvd_subtitle) ext=mks; mux=(-f matroska) ;;
+        *) ext=sub ;;
+    esac
+    out="$out_dir/$(printf 'track%02d_%s_%s.%s' "$idx" "$lang" "$codec" "$ext")"
+    echo -e "${CYAN} = = > Track:${NC} ${YELLOW}$((idx+1))${NC} ${CYAN}| Codec:${NC} ${YELLOW}$codec${NC} ${CYAN}| Lang:${NC} ${YELLOW}$lang${NC}"
+    out=$(next_available_output_path "$out") || return 1
+    factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
+    if [[ ! -d subs_extracted ]]; then
+        factory_require_vacant subs_extracted && mkdir -- subs_extracted || return 1
+        made_root=1
+    fi
+    if [[ ! -d $out_dir ]]; then
+        factory_require_vacant "$out_dir" && mkdir -- "$out_dir" || return 1
+        made_dirs+=("$out_dir")
+    fi
+    temp="$scratch/track.$ext"
+    if ffmpeg -nostdin -hide_banner -loglevel error -xerror -n "${timestamp_opts[@]}" -i "./$file" \
+            -map "0:s:$idx" -c:s copy "${mux[@]}" "$temp" && [[ -s $temp ]] &&
+       actual=$(ffprobe -v error -select_streams s -count_packets -show_entries stream=nb_read_packets \
+            -of default=noprint_wrappers=1:nokey=1 -- "$temp") &&
+       [[ $actual == "$expected" ]] && factory_move "$temp" "$out" &&
+       stamp=$(subtox_stamp "$out"); then
+        saved_paths+=("$out")
+        saved_stamps+=("$stamp")
+        saved_sources+=("$file")
+        factory_filename_line "${GR} = = > Extracted:${NC} " "$out" "$GREEN"
+        return 0
+    fi
+    rm -f -- "$temp"
+    return 1
+}
+
+subtox_copies_intact() {
+    local k
+    for (( k=$1; k<${#saved_paths[@]}; k++ )); do
+        [[ $(subtox_stamp "${saved_paths[k]}") == "${saved_stamps[k]}" ]] || return 1
+    done
+    return 0
+}
+
+subtox_remux() {
+    local file=$1 out=$2 removed=$3 packets=$4 original=$5
+    local temp="$scratch/clean.mkv" result idx
+    local -a drop=() maps=(-map 0)
+    IFS=, read -r -a drop <<< "$removed"
+    for idx in "${drop[@]}"; do maps+=(-map "-0:s:$idx"); done
+    factory_require_vacant "$out" || return 1
+    # Preserve stream order and dispositions. Never drop an incompatible
+    # non-subtitle stream to make a candidate pass.
+    if ffmpeg -nostdin -hide_banner -loglevel error -xerror -n "${timestamp_opts[@]}" -i "./$file" \
+            "${maps[@]}" -map_chapters 0 -c copy -disposition +0 "$temp" &&
+       media_verify_output "$file" "$temp" skip 2 all 0 "-${#drop[@]}" &&
+       result=$(media_truth_packet_scan "$temp" timing) &&
+       subtox_check_packets verify "$removed" "$packets" "$result" &&
+       [[ $(subtox_stamp "$file") == "$original" ]] &&
+       subtox_copies_intact "$first_copy" &&
+       factory_move "$temp" "$out"; then
+        factory_filename_line "${GR} = = > SUBCLEAN CREATED:${NC} " "$out"
+        if [[ $(subtox_stamp "$file") == "$original" ]] && subtox_copies_intact "$first_copy" &&
+           stage_archive_file "$file" SUBTOX && [[ ! -e $file ]]; then
+            return 0
+        fi
+        echo -e "${REB} = = > OEM Archive Failed Or Source/Copies Changed. Review Both Paths.${NC}"
+    else
+        echo -e "${REB} = = > Remux Or Verification Failed. Source Not Archived.${NC}"
+        rm -f -- "$temp"
+    fi
+    return 1
+}
+
+# #MARKER: SUBTOX CURRENT-RUN SEASON ARCHIVES
+# Compare the complete member list and bytes, including after publication.
+subtox_check_tar() {
+    python3 -IS - "$@" <<'PYTAR'
+import os, sys, tarfile
+try:
+    with tarfile.open(sys.argv[1],'r:') as archive:
+        members = archive.getmembers()
+        if [m.name for m in members] != sys.argv[2:]: raise ValueError()
+        for m in members:
+            if (not m.isfile() or os.path.islink(m.name) or os.path.islink(os.path.dirname(m.name))
+                or os.path.islink('subs_extracted') or m.size<=0 or m.size!=os.stat(m.name).st_size):
+                raise ValueError()
+            with open(m.name,'rb') as data, archive.extractfile(m) as stored:
+                while True:
+                    chunk=data.read(65536)
+                    if chunk != stored.read(65536): raise ValueError()
+                    if not chunk: break
+except (OSError, ValueError, EOFError, tarfile.TarError):
+    sys.exit(1)
+PYTAR
+}
+
+subtox_store_copies() {
+    local method i source code series slug group path name archive response manual dir
+    local -a groups=() keys=() files=() archives=() archive_stamps=()
+    local -A seen=()
+    echo -e "${CYAN} = = > Extracted Subtitle Storage:${NC}"
+    subtox_choose method "Retain Extracted Subtitle Folders" \
+        "Create TAR Archive And Retain Folders" "Create TAR Archive And Remove Folders" || return 0
+    [[ $method != 1 ]] || return 0
+    factory_require_tools "Subtitle TAR" tar || return 1
+    for i in "${!saved_paths[@]}"; do
+        source=$(strip_workflow_prefixes "${saved_sources[i]%.*}") || return 1
+        code=$(factory_source_sxxexx "${source^^}") || return 1
+        group="manual_${code:0:3}"
+        if [[ $code != SxxExx && $source =~ ^(.*)[Ss][0-9]{2}[Ee][0-9]{2} ]]; then
+            series=${BASH_REMATCH[1]}
+            slug=$(factory_safe_slug "$series") || return 1
+            if [[ $slug != Unknown ]]; then group="auto_${slug}_${code:0:3}"; fi
+        fi
+        keys+=("$group")
+        if [[ ! -v seen[$group] ]]; then groups+=("$group"); seen[$group]=1; fi
+    done
+    # Resolve every name before writing. A cancellation leaves all copies.
+    for group in "${groups[@]}"; do
+        if [[ $group == manual_* ]]; then
+            echo -e "${YE} = = > Check This Group Before Naming Its Archive:${NC}"
+            for i in "${!keys[@]}"; do
+                [[ ${keys[i]} == "$group" ]] && factory_filename_line '       ' "${saved_paths[i]}"
+            done
+            prompt_read " = = > Archive Name Without .tar [0.=return]: " manual
+            if [[ -z $manual ]] || is_exit_token "$manual"; then return 0; fi
+            name=$(factory_safe_slug "${manual%.tar}") || return 1
+            [[ $name != Unknown ]] || return 1
+        else
+            name="${group#auto_}_Subtitles"
+        fi
+        archive=$(next_available_output_path "$name.tar" "${archives[@]}") || return 1
+        archives+=("$archive")
+        factory_filename_line "${CYAN} = = > Archive Destination:${NC} " "$archive" "$BW"
+    done
+    if [[ $method == 3 ]]; then
+        echo -e "${YE} = = > Only Verified Copies From This Run Will Be Removed. Existing Files Stay In Place.${NC}"
+    fi
+    subtox_choose response "Approve Subtitle Archive Plan" || return 0
+    subtox_copies_intact 0 || return 1
+    local j temp="$scratch/subtitles.tar" PROGRESS_TOTAL_FILES=0
+    local PROGRESS_DONE_COUNT=0 PROGRESS_TOTAL_SECONDS=0 PROGRESS_CURRENT_INDEX=0 PROGRESS_LAST_ELAPSED=0
+    for j in "${!groups[@]}"; do
+        files=()
+        for i in "${!keys[@]}"; do
+            [[ ${keys[i]} == "${groups[j]}" ]] && files+=("${saved_paths[i]}")
+        done
+        archive=${archives[j]}
+        factory_require_vacant "$archive" &&
+            archival_build_tarball "$temp" --no-recursion -- "${files[@]}" &&
+            subtox_check_tar "$temp" "${files[@]}" &&
+            factory_move "$temp" "$archive" &&
+            subtox_check_tar "$archive" "${files[@]}" || return 1
+        local mark
+        mark=$(subtox_stamp "$archive") || return 1
+        archive_stamps+=("$mark")
+        factory_filename_line "${GR} = = > Archive Verified:${NC} " "$archive" "$BW"
+    done
+    [[ $method == 3 ]] || return 0
+    subtox_copies_intact 0 || return 1
+    for i in "${!archives[@]}"; do
+        [[ $(subtox_stamp "${archives[i]}") == "${archive_stamps[i]}" ]] || return 1
+    done
+    for i in "${!saved_paths[@]}"; do
+        path=${saved_paths[i]}
+        [[ ! -L subs_extracted && ! -L ${path%/*} &&
+           $(subtox_stamp "$path") == "${saved_stamps[i]}" ]] && rm -- "$path" || return 1
+    done
+    for dir in "${made_dirs[@]}"; do rmdir -- "$dir" 2>/dev/null || :; done
+    if (( made_root )); then rmdir -- subs_extracted 2>/dev/null || :; fi
+    echo -e "${GR} = = > Archived Subtitle Copies Removed.${NC}"
+}
+
+# #MARKER: SUBTOX PLAN, CONFIRM, COPY AND REMUX
+# Arrays used by copy/storage helpers are scoped to this invocation. No plan
+# files, output folders or OEM assets are needed before explicit approval.
+run_subtox_tracks() {
+    local entry=$1 mode=1 copy=1 remux=1 response file inventory i j idx codec lang title
+    local -a dropped=() timestamp_opts=()
+    local row first_copy original removed out action color scratch packets failed count key
+    local extracted_count=0 failed_count=0 skipped_count=0 made_root=0
+    local completed=0 errors=0 unchanged=0
+    local -a vids=() sources=() stamps=() tracks=() plans=() destinations=()
+    local -a langs=() picks_list=() rows=() saved_paths=() saved_stamps=() saved_sources=() made_dirs=()
+    local -A present=() selected=() reserved=()
+    if [[ $entry == remove ]]; then
+        clear
+        echo -e "${CYAN}============================================================${NC}"
+        echo -e "${CYAN}        SUBTOX :: REMOVE / RETAIN EMBEDDED SUBTITLES${NC}"
+        echo -e "${CYAN}============================================================${NC}"
+        subtox_choose mode "Remove All Embedded Subtitles" "Retain Only Selected Languages" \
+            "Remove Selected Languages" "Manually Select Individual Subtitle Tracks" || return 0
+        echo -e "${CYAN} = = > Extract Copies Of Subtitles Being Removed?${NC}"
+        subtox_choose response "Yes" "No" || return 0
+        [[ $response == 1 ]] || copy=0
+    else
+        echo -e "${CYAN} = = > Select Extraction Method:${NC}"
+        subtox_choose response "Extract Copies (Preserve Embedded Subtitles)" \
+            "Extract And Remove Embedded Subtitles" || return 0
+        [[ $response == 2 ]] || remux=0
+    fi
+    factory_require_tools "Subtitle verification" python3 ffprobe ffmpeg timeout stat mktemp || return 0
+    subtox_collect_video_targets vids
+    factory_filter_media vids
+    if (( ! ${#vids[@]} )); then
+        echo -e "${YE} = = > No Local Video Files Found.${NC}"
+        pause
+        return 0
+    fi
+    if (( copy )); then
+        echo -e "${CYAN} = = > Video Files Found:${NC} ${YELLOW}${#vids[@]}${NC}"
+        echo -e "${CYAN} = = > Output Root:${NC} ${GREEN}subs_extracted/${NC}"
+    fi
+    limit_targets_interactive vids || return 0
+    for file in "${vids[@]}"; do
+        if [[ $file =~ [[:cntrl:]] || -L $file ]] ||
+           ! original=$(subtox_stamp "$file") || ! inventory=$(subtox_inventory "$file"); then
+            printf '%s = = > Cannot Safely Inspect Source. Skipping:%s %s%q%s\n' "$RE" "$NC" "$YELLOW" "$file" "$NC"
+            ((errors+=1))
+            continue
+        fi
+        if [[ -z $inventory ]]; then
+            factory_filename_line "${YE} = = > No Subtitle Streams. Skipping:${NC} " "$file"
+            ((skipped_count+=1))
+            continue
+        fi
+        sources+=("$file")
+        stamps+=("$original")
+        tracks+=("$inventory")
+        while IFS='|' read -r idx codec lang title; do
+            if [[ ! -v present[$lang] ]]; then langs+=("$lang"); present[$lang]=1; fi
+        done <<< "$inventory"
+    done
+    if (( ! ${#sources[@]} )); then pause; return 0; fi
+    if [[ $mode == 2 || $mode == 3 ]]; then
+        action=Retain
+        [[ $mode == 2 ]] || action=Remove
+        echo -e "${CYAN} = = > Select Subtitle Languages To $action (und = untagged):${NC}"
+        for j in "${!langs[@]}"; do
+            printf '%s     %d)%s %s%s%s\n' "$CYAN" "$((j+1))" "$NC" "$YELLOW" "${langs[j]}" "$NC"
+        done
+        detox_pick_rows picks_list "${#langs[@]}" Language || return 0
+        for j in "${picks_list[@]}"; do selected[${langs[j]}]=1; done
+    fi
+
+    echo -e "${CYAN} = = > Subtitle Plan Preview${NC}"
+    for i in "${!sources[@]}"; do
+        file=${sources[i]}
+        factory_filename_line "${CYAN} = = > File:${NC} " "$file"
+        mapfile -t rows <<< "${tracks[i]}"
+        count=${#rows[@]}
+        if [[ $mode == 4 ]]; then
+            echo -e "${CYAN} = = > Select Tracks To Remove From This File:${NC}"
+            for row in "${rows[@]}"; do
+                IFS='|' read -r idx codec lang title <<< "$row"
+                printf '%s     %d)%s %s%s / %s%s %s%s%s\n' "$CYAN" "$((idx+1))" "$NC" "$YELLOW" "$lang" "$codec" "$NC" "$BW" "$title" "$NC"
+            done
+            detox_pick_rows picks_list "$count" Track || return 0
+            selected=()
+            for j in "${picks_list[@]}"; do selected[$j]=1; done
+        fi
+        removed=''
+        for row in "${rows[@]}"; do
+            IFS='|' read -r idx codec lang title <<< "$row"
+            case $mode in
+                2) [[ ! -v selected[$lang] ]] || continue ;;
+                3) [[ -v selected[$lang] ]] || continue ;;
+                4) [[ -v selected[$idx] ]] || continue ;;
+            esac
+            removed+="${removed:+,}$idx"
+        done
+        if [[ -z $removed ]]; then
+            echo -e "${YE} = = > No Changes Needed. Skipping.${NC}"
+            ((unchanged+=1))
+            continue
+        fi
+        IFS=, read -r -a dropped <<< "$removed"
+        if [[ $mode == 2 && ${#dropped[@]} == "$count" ]]; then
+            echo -e "${YE} = = > No Requested Language Found. Keeping All Tracks. Skipping.${NC}"
+            ((unchanged+=1))
+            continue
+        fi
+        out=''
+        if (( remux )); then
+            out=$(build_stage_output_name SUBCLEAN "$file") || { ((errors+=1)); continue; }
+            out="${out%.*}.mkv"
+            if [[ $out == "$file" ]]; then out=$(next_available_output_path "$out") || { ((errors+=1)); continue; }; fi
+            if ! factory_require_vacant "$out" || ! key=$(factory_paths key "$out") || [[ -v reserved[$key] ]]; then
+                factory_filename_line "${RE} = = > Output Conflict. Skipping:${NC} " "$out"
+                ((errors+=1))
+                continue
+            fi
+            reserved[$key]=1
+            factory_filename_line "${CYAN} = = > Output:${NC} " "$out"
+        fi
+        for row in "${rows[@]}"; do
+            IFS='|' read -r idx codec lang title <<< "$row"
+            action=KEEP; color=$GR
+            if [[ ,$removed, == *,"$idx",* ]]; then
+                if (( ! remux )); then action=COPY; color=$CYAN
+                elif (( copy )); then action='COPY + REMOVE'; color=$YE
+                else action=REMOVE; color=$RE; fi
+            fi
+            printf '%s     [%s]%s %s%d)%s %s%s / %s%s %s%s%s\n' "$color" "$action" "$NC" "$CYAN" "$((idx+1))" "$NC" "$YELLOW" "$lang" "$codec" "$NC" "$BW" "$title" "$NC"
+        done
+        plans[i]=$removed
+        destinations[i]=$out
+    done
+    if (( ! ${#plans[@]} )); then
+        echo -e "${YE} = = > No Subtitle Operations Planned.${NC}"
+        pause
+        return 0
+    fi
+    if (( remux )); then
+        echo -e "${YE} = = > Remove The Marked Tracks From New MKVs. Archive Originals In OEM After Verification.${NC}"
+        subtox_choose response "Approve Subtitle Removal" || return 0
+    else
+        subtox_choose response "Extract Copies And Preserve Originals" || return 0
+    fi
+    subtox_apply_plan || echo -e "${YE} = = > Subtitle Operation Interrupted. Review Completed Files.${NC}"
+}
+
+# A private staging directory keeps partial products out of the episode list.
+# Isolate interrupt cleanup and preserve the calling menu's traps.
+subtox_apply_plan() (
+    scratch=$(mktemp -d ./.subtox.XXXXXXXX) || { echo -e "${RE} = = > Cannot Create Subtitle Staging Folder.${NC}"; pause; return 0; }
+    trap 'rm -f -- "$scratch/clean.mkv" "$scratch/subtitles.tar" "$scratch"/track.*; rmdir -- "$scratch" 2>/dev/null || :' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    for i in "${!plans[@]}"; do
+        file=${sources[i]}
+        original=${stamps[i]}
+        removed=${plans[i]}
+        factory_filename_line "${CYAN} = = > Checking Source Packets:${NC} " "$file"
+        if [[ $(subtox_stamp "$file") != "$original" ]] ||
+           ! packets=$(media_truth_packet_scan "$file" timing) ||
+           ! subtox_check_packets inspect "" "$packets"; then
+            echo -e "${RE} = = > Source Changed Or Packet Inspection Incomplete. Skipping.${NC}"
+            ((errors+=1))
+            continue
+        fi
+        # Keep the MKV timestamp origin, including negative encoder delay.
+        timestamp_opts=()
+        if [[ ${file,,} == *.mkv ]]; then timestamp_opts=(-copyts); fi
+        first_copy=${#saved_paths[@]}
+        if (( copy )); then
+            failed=0
+            factory_filename_line "${CYAN} = = > Extracting From:${NC} " "$file"
+            mapfile -t rows <<< "${tracks[i]}"
+            echo -e "${CYAN} = = > Subtitle Streams Found:${NC} ${YELLOW}${#rows[@]}${NC}"
+            for row in "${rows[@]}"; do
+                IFS='|' read -r idx codec lang title <<< "$row"
+                [[ ,$removed, == *,"$idx",* ]] || continue
+                if subtox_copy_track "$file" "$idx" "$codec" "$lang" "$packets"; then
+                    ((extracted_count+=1))
+                else
+                    echo -e "${REB} = = > Extraction Or Verification Failed For Track:${NC} ${YELLOW}$((idx+1))${NC}"
+                    ((failed_count+=1))
+                    failed=1
+                fi
+            done
+            if (( failed )); then
+                echo -e "${YE} = = > Source Preserved. No Tracks Removed From This File.${NC}"
+                ((errors+=1))
+                continue
+            fi
+            factory_filename_line "${CYAN} = = > Extract Folder:${NC} " "subs_extracted/${file%.*}" "$GREEN"
+        fi
+        if (( remux )); then
+            if subtox_remux "$file" "${destinations[i]}" "$removed" "$packets" "$original"; then
+                ((completed+=1))
+            else
+                ((errors+=1))
+            fi
+        fi
+    done 2> >(while IFS= read -r line; do printf '%s%s%s\n' "$BW" "$line" "$NC" >&2; done)
+    if (( copy )); then
+        echo
+        echo -e "${CYAN}============================================================${NC}"
+        echo -e "${CYAN}              SUBTOX EXTRACTION SUMMARY                    ${NC}"
+        echo -e "${CYAN}============================================================${NC}"
+        echo -e "${CYAN} = = > Extracted Streams:${NC} ${GREEN}$extracted_count${NC}"
+        echo -e "${CYAN} = = > Failed Streams:${NC} ${YELLOW}$failed_count${NC}"
+        echo -e "${CYAN} = = > Files With No Subs:${NC} ${YELLOW}$skipped_count${NC}"
+        echo -e "${CYAN} = = > Output Root:${NC} ${GREEN}subs_extracted/${NC}"
+        echo
+    fi
+    if (( remux )); then
+        echo -e "${CYAN} = = > Verified And Archived:${NC} ${GR}$completed${NC}"
+    fi
+    echo -e "${CYAN} = = > Unchanged:${NC} ${YELLOW}$((skipped_count+unchanged))${NC} ${CYAN}| Errors:${NC} ${BW}$errors${NC}"
+    if (( extracted_count )) && ! subtox_store_copies 2> >(while IFS= read -r line; do printf '%s%s%s\n' "$BW" "$line" "$NC" >&2; done); then
+        echo -e "${REB} = = > Archive Or Cleanup Incomplete. Review Saved Copies And Archives.${NC}"
+    fi
+    pause
+    return 0
+)
+
 
 # ================================================================
 # #MARKER: SMARTGAP TRIM-ONLY BATCH MAP BUILDER
@@ -23461,6 +24200,12 @@ detection_record_failure() {
     if [[ "$end" =~ ^[0-9]+([.][0-9]+)?$ ]]; then ehms="$(seconds_to_hms "${end%.*}")"; fi
     [[ -z "$key" ]] || key="$(factory_template_map_path "$key")"
     detection_map_write "$map" "$target" "" "" "$shms" "$ehms" "$key" "$diff" || return 1
+    detection_log_evidence "$kind" "$target" "$reason" "$start" "$end" "$key" "$diff" "$evidence" || return 1
+    echo -e "${YE} = = > Detection Not Approved; Timing Fields Left Empty.${NC}"
+}
+
+detection_log_evidence() {
+    local kind="$1" target="$2" reason="$3" start="$4" end="$5" key="$6" diff="$7" evidence="$8"
     # This separate append-only diagnostic CSV can contain quoted text safely.
     if ! python3 - "$kind" "$target" "$reason" "$start" "$end" "$key" "$diff" "$evidence" 2> >(while IFS= read -r line; do printf '%b%s%b\n' "$BW" "$line" "$NC" >&2; done) <<'PYINFO'
 import csv, datetime, os, sys
@@ -23479,7 +24224,6 @@ PYINFO
         echo -e "${REB} = = > Detection Diagnostic Could Not Be Saved.${NC}" >&2
         return 1
     fi
-    echo -e "${YE} = = > Detection Not Approved; Timing Fields Left Empty.${NC}"
 }
 
 # Automatic duration rule preserved; padding is opt-in and follows the cap.
@@ -23498,13 +24242,16 @@ intro_scout_candidate_depth() {
 
 # Validation gates only; do not alter candidate scoring, anchors or thresholds.
 # A 20% difference or 10s, whichever is larger, is the initial review tolerance.
+outro_duration_tolerance() {
+    LC_ALL=C awk -v t="$1" 'BEGIN{tol=t*0.20; if(tol<10) tol=10; printf "%.6f",tol}'
+}
+
 outro_duration_acceptable() {
     local start="$1" end="$2" template="$3" runtime
     runtime="$(get_file_duration_seconds "$template" || true)"
     if ! detection_valid_times outro "$start" "$end" || [[ ! "$runtime" =~ ^[0-9]+([.][0-9]+)?$ ]] ||
-        ! LC_ALL=C awk -v s="$start" -v e="$end" -v t="$runtime" 'BEGIN{
+        ! LC_ALL=C awk -v s="$start" -v e="$end" -v t="$runtime" -v tol="$(outro_duration_tolerance "$runtime")" 'BEGIN{
             delta=e-s-t; if(delta<0) delta=-delta
-            tol=t*0.20; if(tol<10) tol=10
             exit !(t>0 && delta<=tol)
         }'; then
         echo -e "${REB} = = > Outro Duration Discrepancy Or Unverified Template Duration.${NC}"
@@ -24754,9 +25501,25 @@ smartcut_from_csv() {
 	local intro_pad_after="${INTRO_PAD_AFTER_SECONDS:-0}"
 	local outro_pad_before="${OUTRO_PAD_BEFORE_SECONDS:-0}"
 
-	local csv_mode=1
+	local csv_mode=1 outro_only=0 map_header
 
-	if [[ ! -f "$csv" ]]; then
+	# Keep the intro map authoritative when present. An outro map alone
+	# supplies both the target list and the approved tail timings.
+	if [[ ! -f "$csv" && -f "${OUTRO_MAP:-outro_map.csv}" ]]; then
+		csv="${OUTRO_MAP:-outro_map.csv}"
+		if ! IFS= read -r map_header < "$csv" ||
+		   [[ "${map_header%$'\r'}," != filename,start,end,* ]]; then
+			echo -e "${REB} = = > Cannot Read Valid Outro Map Header:${NC} ${YELLOW}$csv${NC}"
+			pause
+			return 0
+		fi
+		outro_only=1
+		# Shadow sticky trims for this call only. Never cut the opening.
+		local TIP_TRIM_SECONDS=0 TAIL_TRIM_SECONDS=0
+		echo -e "${CYAN} = = > SmartCut Outro Only:${NC} ${GREEN}$csv${NC}"
+		echo -e "${CYAN} = = > Tip Snip And Tail Tuck Disabled For This Run.${NC}"
+		echo
+	elif [[ ! -f "$csv" ]]; then
 		csv_mode=0
 		echo -e "${YE} = = > intro_map.csv not found.${NC}"
 		echo -e "${CYAN} = = > CSV intro removal disabled for this run.${NC}"
@@ -24774,34 +25537,40 @@ smartcut_from_csv() {
 
 	# show current defaults
 echo -e "${CYAN} = = > Tip:${NC} ${YELLOW}${TIP_TRIM_SECONDS}s${NC}  ${CYAN}| Tail:${NC} ${YELLOW}${TAIL_TRIM_SECONDS}s${NC}  ${CYAN}| Outro Pre:${NC} ${YELLOW}${OUTRO_PAD_BEFORE_SECONDS}s${NC}"
-echo -e "${CYAN} = = > Intro Offset:${NC} ${YELLOW}${TIP_OFFSET_SECONDS}s${NC}  ${CYAN}| Intro Pre:${NC} ${YELLOW}${INTRO_PAD_BEFORE_SECONDS}s${NC}  ${CYAN}| Intro Post:${NC} ${YELLOW}${INTRO_PAD_AFTER_SECONDS}s${NC}"
+	if (( ! outro_only )); then
+		echo -e "${CYAN} = = > Intro Offset:${NC} ${YELLOW}${TIP_OFFSET_SECONDS}s${NC}  ${CYAN}| Intro Pre:${NC} ${YELLOW}${INTRO_PAD_BEFORE_SECONDS}s${NC}  ${CYAN}| Intro Post:${NC} ${YELLOW}${INTRO_PAD_AFTER_SECONDS}s${NC}"
+	fi
 echo -e "${CYAN} = = > Barfix:${NC} ${YELLOW}$([[ "${SMC_BARFIX_LITE_ENABLED:-1}" == "1" ]] && echo ON || echo OFF)${NC}  ${CYAN}| Audio:${NC} ${YELLOW}${SMC_BARFIX_AUDIO_LANG:-eng}${NC}  ${CYAN}| Subs Off:${NC} ${YELLOW}${SMC_BARFIX_SUBS_OFF:-1}${NC}  ${CYAN}| Title:${NC} ${YELLOW}${SMC_BARFIX_TITLE_MODE:-after_sxxexx}${NC}"
 echo
 
 	# input with "enter = keep last"
 	local input pending_tip="$TIP_TRIM_SECONDS" pending_tail="$TAIL_TRIM_SECONDS"
 
-	prompt_read " = = > Tip Snip Seconds (Current Setting ${TIP_TRIM_SECONDS} | 0.=return): " input
-	if is_exit_token "$input"; then
-		echo -e "${YELLOW} = = > Batch Cancelled.${NC}"
-		return 0
-	fi
-	[[ -n "$input" ]] && pending_tip="$input"
+	if (( ! outro_only )); then
+		prompt_read " = = > Tip Snip Seconds (Current Setting ${TIP_TRIM_SECONDS} | 0.=return): " input
+		if is_exit_token "$input"; then
+			echo -e "${YELLOW} = = > Batch Cancelled.${NC}"
+			return 0
+		fi
+		[[ -n "$input" ]] && pending_tip="$input"
 
-	prompt_read " = = > Tail Tuck Seconds (Current Setting ${TAIL_TRIM_SECONDS} | 0.=return): " input
-	if is_exit_token "$input"; then
-		echo -e "${YELLOW} = = > Batch Cancelled.${NC}"
-		return 0
+		prompt_read " = = > Tail Tuck Seconds (Current Setting ${TAIL_TRIM_SECONDS} | 0.=return): " input
+		if is_exit_token "$input"; then
+			echo -e "${YELLOW} = = > Batch Cancelled.${NC}"
+			return 0
+		fi
+		[[ -n "$input" ]] && pending_tail="$input"
 	fi
-	[[ -n "$input" ]] && pending_tail="$input"
 
 	smc_phase_banner "CUT PLAN"
 	echo -e "${CYAN} = = > CSV Source:${NC} ${GREEN}$csv${NC}"
 	echo -e "${CYAN} = = > Tip Snip:${NC}  ${YELLOW}${pending_tip}s${NC}"
 	echo -e "${CYAN} = = > Tail Tuck:${NC} ${YELLOW}${pending_tail}s${NC}"
-	echo -e "${CYAN} = = > Global Offset:${NC} ${YELLOW}${tip_offset}s${NC}"
-	echo -e "${CYAN} = = > Intro Pre-Pad:${NC} ${YELLOW}${intro_pad_before}s${NC}"
-	echo -e "${CYAN} = = > Intro Post-Pad:${NC} ${YELLOW}${intro_pad_after}s${NC}"
+	if (( ! outro_only )); then
+		echo -e "${CYAN} = = > Global Offset:${NC} ${YELLOW}${tip_offset}s${NC}"
+		echo -e "${CYAN} = = > Intro Pre-Pad:${NC} ${YELLOW}${intro_pad_before}s${NC}"
+		echo -e "${CYAN} = = > Intro Post-Pad:${NC} ${YELLOW}${intro_pad_after}s${NC}"
+	fi
 	echo -e "${CYAN} = = > Outro Pre-Pad:${NC} ${YELLOW}${outro_pad_before}s${NC}"
 	echo
 
@@ -24993,10 +25762,17 @@ if (( csv_mode == 0 )); then
 # ================================================================
 local pilot_outputs_created=0
 
-while IFS=, read -r file start end _; do
+# Keep map input separate from commands that can read standard input.
+local file start end
+while IFS=, read -r -u 3 file start end _ || [[ $outro_only == 1 && -n "$file" ]]; do
 
 	[[ -z "$file" ]] && continue
-	[[ "$file" == filename* ]] && continue
+	if (( outro_only )); then
+		end="${end%$'\r'}"
+		[[ $file == filename && $start == start && $end == end ]] && continue
+	elif [[ "$file" == filename* ]]; then
+		continue
+	fi
 
 	local resolved_file=""
 
@@ -25016,17 +25792,19 @@ while IFS=, read -r file start end _; do
 	# ================================================================
 	# #MARKER: SMC PILOT LIMITER
 	# ================================================================
-	((processed+=1)) || :
-
-	if (( max_files > 0 && processed > max_files )); then
+	if (( max_files > 0 && processed >= max_files )); then
 		echo -e "${YELLOW} = = > Pilot Limit Reached (${max_files} file(s)).${NC}"
 		break
 	fi
 
 	local adj_start adj_end cut_args out
-
+	local outro_pair=""
 	cut_args=""
-	if detection_valid_times intro "$start" "$end"; then
+	if (( ! outro_only )); then ((processed+=1)); fi
+	if (( outro_only )); then
+		# Use this exact row even when another extension shares its stem.
+		outro_pair="$start,$end"
+	elif detection_valid_times intro "$start" "$end"; then
 	adj_start=$(awk -v s="$start" -v o="$tip_offset" -v p="$intro_pad_before" 'BEGIN{
 		v=s+o-p
 		if (v < 0) v=0
@@ -25054,10 +25832,10 @@ while IFS=, read -r file start end _; do
 	# ================================================================
 	# #MARKER: SMC OUTRO_MAP MERGE
 	# ================================================================
-	local outro_start="" outro_end="" outro_pair=""
+	local outro_start="" outro_end=""
 	local adj_outro_start=""
 
-	if [[ -f "${OUTRO_MAP:-outro_map.csv}" ]]; then
+	if (( ! outro_only )) && [[ -f "${OUTRO_MAP:-outro_map.csv}" ]]; then
 		outro_pair="$(
 			awk -F, -v target="$file" '
 				function stem(x) {
@@ -25097,7 +25875,7 @@ while IFS=, read -r file start end _; do
 		else
 			echo -e "${REB} = = > Outro Padding Would Remove Entire Video; Outro Cut Withheld.${NC}"
 		fi
-	elif [[ -n "$outro_pair" && "$outro_pair" != "0,end" ]]; then
+	elif (( outro_only )) || [[ -n "$outro_pair" && "$outro_pair" != "0,end" ]]; then
 		echo -e "${YE} = = > No Approved Outro Timing:${NC} ${YELLOW}$file${NC}"
 	fi
 
@@ -25129,6 +25907,8 @@ while IFS=, read -r file start end _; do
 		continue
 	fi
 
+	# A withheld cut or an occupied output must not consume an outro pilot.
+	if (( outro_only )); then ((processed+=1)); fi
 	smc_phase_banner "SURGERY TARGET"
 
 	factory_filename_line "${CYAN} = = > Source:${NC} " "$file"
@@ -25170,7 +25950,7 @@ while IFS=, read -r file start end _; do
 		echo -e "${YEB} = = >${NC}${YE} Logs In Working Dir Until You Press Enter${NC}"
 	fi
 
-done < "$csv"
+done 3< "$csv"
 
 if [[ "${PILOT_MODE:-0}" == "1" ]]; then
 	if (( pilot_outputs_created > 0 )); then
@@ -28721,6 +29501,8 @@ create_template() {
 #
 # USAGE:
 #   run_with_progress "Label Here..." command arg1 arg2 ...
+#   With --count-file PATH before the command, read a live discovery
+#   count from PATH while the total is unknown. The caller owns PATH.
 #
 # EXAMPLE:
 #   run_with_progress "Building OEM Archive..." tar -czf archive.tar ./OEM
@@ -28742,6 +29524,11 @@ create_template() {
 run_with_progress() {
 	local label="$1"
 	shift
+	local count_file="" discovered=0 current_count
+	if [[ ${1:-} == --count-file ]]; then
+		count_file=$2
+		shift 2
+	fi
 
 	# --------------------------------------------------------
 	# VISUAL ELEMENTS (spinner + wave animation)
@@ -28859,7 +29646,12 @@ run_with_progress() {
 # ========================================================
 
 		# Single-file jobs have no cross-file average to calculate.
-		if (( PROGRESS_TOTAL_FILES > 1 )); then
+		if [[ -n $count_file ]]; then
+			if IFS= read -r current_count < "$count_file" && [[ $current_count =~ ^[0-9]+$ ]]; then
+				discovered=$current_count
+			fi
+			progress_note=" Found: $discovered"
+		elif (( PROGRESS_TOTAL_FILES > 1 )); then
 			if (( PROGRESS_DONE_COUNT >= 3 )); then
 				avg_seconds=$(( PROGRESS_TOTAL_SECONDS / PROGRESS_DONE_COUNT ))
 				remaining_files=$(( PROGRESS_TOTAL_FILES - PROGRESS_DONE_COUNT ))
@@ -31021,6 +31813,13 @@ from PIL import Image
 #   NO_MATCH
 # ============================================================
 
+# Optional verification arguments follow candidate_end. Unmeasured keys cannot win.
+#   mode, then one (path, measured seconds, tolerance seconds) triple per key.
+# INTRO_ORIGIN / OUTRO_REJECTED, like BEST_CANDIDATE, are diagnostics only.
+review_mode = sys.argv[10] if len(sys.argv) > 10 else ""
+measurements = {os.path.abspath(sys.argv[i]): (float(sys.argv[i+1]), float(sys.argv[i+2]))
+                for i in range(11, len(sys.argv), 3)}
+
 SCAN_START = float(sys.argv[1])
 LIMIT      = float(sys.argv[2])
 HASH_DIFF  = int(sys.argv[3])
@@ -31311,15 +32110,35 @@ def frange(start, stop, step):
 #         best_anchor_diff
 #         best_anchor_sec
 #
-# Global lowest avg_diff under threshold wins.
+# Global lowest avg_diff under threshold wins in ordinary scans.
+# Production outro and frame-zero checks below apply additional gates.
 # ============================================================
 
 best_match = None
 second_best_score = None
 candidate_count = 0
+debug_candidates = []
+rejected_leader = None
+full_outro = None
+full_runner_up = None
 
-for candidate_start in frange(SCAN_START, CANDIDATE_END, STEP):
+def origin_lookback(t):
+    # At most one positive anchor interval, capped at ten seconds.
+    return min(10.0, min((a for a, _ in t["anchors"] if a > 0), default=0.0))
+
+starts = frange(SCAN_START, CANDIDATE_END, STEP)
+if review_mode == "intro_origin":
+    # Virtual origins only. Never seek before the first real episode frame.
+    depths = {origin_lookback(t) for t in template_data}
+    offsets = {0.0}
+    offsets.update(-x for x in frange(0, max(depths), STEP))
+    offsets.update(-round(x, 3) for x in depths)
+    starts = sorted(offsets, reverse=True) if SCAN_START == 0 else []
+
+for candidate_start in starts:
     for t in template_data:
+        if review_mode == "intro_origin" and -candidate_start > origin_lookback(t):
+            continue
         diffs = []
         anchor_results = []
         best_anchor_diff = None
@@ -31329,7 +32148,7 @@ for candidate_start in frange(SCAN_START, CANDIDATE_END, STEP):
             episode_sample_time = candidate_start + anchor_sec
 
             # Do not sample beyond the requested scan ceiling.
-            if episode_sample_time > LIMIT:
+            if episode_sample_time < 0 or episode_sample_time > LIMIT:
                 continue
 
             episode_hash = get_hash(FILE, episode_sample_time)
@@ -31360,6 +32179,46 @@ for candidate_start in frange(SCAN_START, CANDIDATE_END, STEP):
             "anchor_count": len(diffs),
 			"anchor_results": anchor_results,
         }
+
+        debug_candidates.append((avg_diff, candidate_start, t["path"]))
+        if review_mode in ("intro_origin", "outro"):
+            runtime, tolerance = measurements.get(os.path.abspath(t["path"]), (0, 0))
+            available = len({a for a, _ in t["anchors"]})
+            used = len({a for a, _ in anchor_results})
+            required = max(2, available // 2 + 1)
+            if review_mode == "intro_origin":
+                # Require agreement at distinct times and more than one visual
+                # pattern. A single cue or repeated blank frames cannot confirm.
+                agreed = {a for a, d in anchor_results if d < HASH_DIFF}
+                # Never extend an intro cut to an overlong container endpoint.
+                runtime = min(runtime, t["duration"])
+                if (runtime <= max(agreed, default=0) or not 0 < candidate_start + runtime <= LIMIT
+                        or len(agreed) < required
+                        or len({str(h) for a, h in t["anchors"] if a in agreed}) < 2):
+                    continue
+                candidate_info["duration"] = runtime
+            else:
+                # Apply the same integer start and source endpoint used by
+                # the map writer. Keep the raw ranking available for diagnosis.
+                reason = ""
+                if runtime <= 0:
+                    reason = "Unknown Template Duration"
+                elif int(candidate_start) <= 0 or abs(LIMIT - int(candidate_start) - runtime) > tolerance:
+                    reason = "Duration Discrepancy"
+                elif used < required:
+                    reason = "Insufficient Anchors"
+                if reason:
+                    if avg_diff < HASH_DIFF and (rejected_leader is None or avg_diff < rejected_leader[0]):
+                        rejected_leader = (avg_diff, candidate_count, candidate_start, t["path"], used, available, reason)
+                    continue
+                candidate_info["order"] = candidate_count
+                if used == available and avg_diff < HASH_DIFF:
+                    if full_outro is None or avg_diff < full_outro["avg_diff"]:
+                        if full_outro is not None:
+                            full_runner_up = full_outro["avg_diff"]
+                        full_outro = candidate_info
+                    elif full_runner_up is None or avg_diff < full_runner_up:
+                        full_runner_up = avg_diff
 
         if best_match is None or avg_diff < best_match["avg_diff"]:
             if best_match is not None:
@@ -31392,38 +32251,8 @@ print(f"SCAN_DONE|candidates_scored={candidate_count}", file=sys.stderr)
 # ============================================================
 
 try:
-    # Re-run lightweight ranking from collected candidates
-    # We reconstruct from best_match + second_best_score is not enough,
-    # so we track top candidates manually during scan.
-
-    # This requires capturing candidates during scan
-    # (we kept minimal memory earlier, so rebuild cheaply)
-
-    debug_candidates = []
-
-    # Re-scan lightly (cheap because of hash cache)
-    for candidate_start in frange(SCAN_START, CANDIDATE_END, STEP):
-        for t in template_data:
-            diffs = []
-
-            for anchor_sec, template_hash in t["anchors"]:
-                episode_sample_time = candidate_start + anchor_sec
-                if episode_sample_time > LIMIT:
-                    continue
-
-                episode_hash = get_hash(FILE, episode_sample_time)
-                if episode_hash is None:
-                    continue
-
-                diffs.append(template_hash - episode_hash)
-
-            if not diffs:
-                continue
-
-            avg = sum(diffs) / float(len(diffs))
-
-            debug_candidates.append((avg, candidate_start, t["path"]))
-
+    # Use the actual scored windows, including virtual origins, without
+    # a second round of frame lookups or a second opportunity to seek.
     # Sort best first
     debug_candidates.sort(key=lambda x: x[0])
 
@@ -31448,15 +32277,28 @@ try:
 except Exception as e:
     print(f"DEBUG_WINDOW_FAILED|{e}", file=sys.stderr)
 
+if rejected_leader and (best_match is None or rejected_leader[:2] < (best_match["avg_diff"], best_match["order"])):
+    # Only after the original winner fails, prefer a complete set of
+    # anchors over a slightly lower average from a partial comparison.
+    if full_outro is not None:
+        best_match, second_best_score = full_outro, full_runner_up
+    score, _, pos, path, used, available, reason = rejected_leader
+    print(f"OUTRO_REJECTED|{pos:.3f}|{path}|{score:.3f}|{used}|{available}|{reason}")
+elif review_mode == "outro" and len(debug_candidates) > 1:
+    second_best_score = debug_candidates[1][0]
+
 if best_match is not None and best_match["avg_diff"] < HASH_DIFF:
     start = best_match["start_time"]
     if start < 0:
         start = 0.0
 
-    end = start + best_match["duration"]
+    end = int(start + best_match["duration"])
+    if review_mode == "intro_origin":
+        end = f'{best_match["duration"] + best_match["start_time"]:.3f}'
+        print(f'INTRO_ORIGIN|{best_match["start_time"]:.3f}')
 
     print(
-        f"MATCH|{int(start)}|{int(end)}|{best_match['template']}|{int(best_match['avg_diff'])}"
+        f"MATCH|{int(start)}|{end}|{best_match['template']}|{int(best_match['avg_diff'])}"
     )
 
     delta_to_next = None
@@ -31489,6 +32331,161 @@ if best_match is not None and best_match["avg_diff"] < HASH_DIFF:
 
 print("NO_MATCH")
 EOF
+}
+
+# #MARKER: BOUNDED INTRO ORIGIN / RANKED OUTRO VERIFICATION
+# Supply measured runtimes per key. The ordinary cascade and hash comparison
+# retain the original argument contract and scoring behavior.
+run_reviewed_hash_engine() {
+    local mode="$1" key runtime tolerance
+    shift
+    local -a measurements=()
+    while IFS= read -r key; do
+        runtime="$(get_file_duration_seconds "$key")" || continue
+        [[ "$runtime" =~ ^[0-9]+([.][0-9]+)?$ ]] || continue
+        tolerance=0
+        if [[ "$mode" == outro ]]; then tolerance="$(outro_duration_tolerance "$runtime")"; fi
+        measurements+=("$key" "$runtime" "$tolerance")
+    done < <(factory_template_glob_list "$7")
+    python3 "$PHASH_ENGINE" "$@" "$2" "$mode" "${measurements[@]}" \
+        2> >(tee "$PHASH_STDERR_LOG" | run_phash_engine_colored >&2)
+}
+
+# Preserve the rejected leader separately if another candidate passed.
+# On total failure detection_record_failure already saves the evidence.
+outro_review_notice() {
+    local target="$1" end="$2" evidence="$3" result="$4" rejected tag start key diff used available reason
+    rejected="$(awk -F'|' '$1=="OUTRO_REJECTED"{print; exit}' <<< "$evidence")"
+    [[ -n "$rejected" ]] || return 0
+    IFS='|' read -r tag start key diff used available reason <<< "$rejected"
+    echo -e "${YE} = = > Outro Candidate Rejected:${NC} ${YELLOW}${start}s  $reason  ($used/$available Anchors)${NC}"
+    if [[ "$result" == MATCH\|* ]]; then
+        echo -e "${CYAN} = = > Using Next Verified Outro Candidate.${NC}"
+        detection_log_evidence outro "$target" "Rejected leader before recovery - $reason" "$start" "$end" \
+            "$(factory_template_map_path "$key")" "$diff" "$evidence" || true
+    fi
+    return 0
+}
+
+run_optional_outrofind() {
+    local raw="$1" file="$2" result="$3"
+    local duration outro_scan_start outro_limit outro_output outro_result outro_status outro_evidence
+    local outro_start outro_end outro_start_hms outro_end_hms outro_template_used outro_diff_used
+    local outro_find_t0 outro_find_t1 outro_find_elapsed outro_find_elapsed_hms outro_duration
+    local primary_outro_template resolved_outro_tail_scan resolved_outro_anchors _outro_template_duration_end
+# outro stuff new pass start
+		# ================================================================
+		# #MARKER: OPTIONAL OUTROFIND PASS
+		# ================================================================
+		if (( "$(outro_template_count "$OUTRO_TEMPLATE_GLOB")" > 0 )); then
+			if ! require_fingerprint_feature "${OUTRO_HASH_MODE:-dhash}" "Optional OutroFind"; then
+				if [[ "$result" == MATCH* ]]; then
+					echo -e "${YE} = = > Intro Match Retained. Optional OutroFind Skipped.${NC}"
+				else
+					echo -e "${YE} = = > Optional OutroFind Skipped.${NC}"
+				fi
+				return 0
+			fi
+
+			if already_outro_processed "$raw" || already_outro_processed "$file"; then
+				echo -e "${YELLOW} = = > Outro Already Mapped By RAW / Working Name. Skipping Optional OutroFind:${NC} ${GREEN}$raw${NC}"
+				return 0
+			fi
+
+			duration=""
+			outro_scan_start=""
+			outro_limit=""
+			outro_output=""
+			outro_result=""
+			outro_start=""
+			outro_end=""
+			outro_start_hms=""
+			outro_end_hms=""
+			outro_template_used=""
+			outro_diff_used=""
+			#local duration outro_scan_start outro_limit outro_output outro_result
+			#local outro_start outro_end outro_start_hms outro_end_hms outro_template_used outro_diff_used
+
+			if ! duration="$(get_file_duration_seconds "$file")" || [[ ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! LC_ALL=C awk -v d="$duration" 'BEGIN{exit !(d>0)}'; then
+            echo -e "${REB} = = > Could Not Read Duration:${NC} ${YELLOW}$file${NC}"
+            detection_record_failure outro "$OUTRO_MAP" "$raw" "Source duration unavailable" || true
+            return 0
+        fi
+			outro_limit="$duration"
+
+			primary_outro_template="$(outro_template_primary "$OUTRO_TEMPLATE_GLOB")"
+			resolved_outro_tail_scan="$(auto_outro_tail_scan_seconds "$primary_outro_template" "${OUTRO_TAIL_SCAN_SECONDS:-auto}")"
+
+			outro_scan_start="$(awk -v d="$duration" -v back="$resolved_outro_tail_scan" 'BEGIN{
+				v=d-back
+				if (v < 0) v=0
+				printf "%.3f", v
+			}')"
+
+			echo
+			echo -e "${CYAN} = = > Outro Template Key(s):${NC} ${GREEN}$(factory_template_map_path "$OUTRO_TEMPLATE_GLOB")${NC}"
+			echo -e "${CYAN} = = > Running OutroFind Window:${NC} ${YELLOW}${outro_scan_start}s → ${outro_limit}s${NC}"
+			echo
+
+			outro_find_t0="$(date +%s)"
+
+				resolved_outro_anchors="$(auto_outro_multikey_anchor_csv "$OUTRO_TEMPLATE_GLOB" "${OUTRO_ANCHOR_SECONDS:-auto}")"
+			echo -e "${CYAN} = = > OutroFind Settings:${NC} ${YELLOW}Mode=${OUTRO_HASH_MODE:-dhash} Diff=${OUTRO_HASH_DIFF:-16} Step=${OUTRO_STEP_SIZE:-1} Anchors=$resolved_outro_anchors${NC}"
+
+			outro_status=0
+			outro_output="$(
+				run_reviewed_hash_engine outro "$outro_scan_start" "$outro_limit" "${OUTRO_HASH_DIFF:-16}" \
+					"$file" "${OUTRO_STEP_SIZE:-1}" "$resolved_outro_anchors" "$OUTRO_TEMPLATE_GLOB" "${OUTRO_HASH_MODE:-dhash}"
+			)" || outro_status=$?
+
+			outro_evidence="$outro_output"$'\n'"$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"
+        outro_find_t1="$(date +%s)"
+			outro_find_elapsed="$((outro_find_t1 - outro_find_t0))"
+			outro_find_elapsed_hms="$(format_seconds_hms "$outro_find_elapsed")"
+			outro_result="$(printf '%s\n' "$outro_output" | awk '
+				/^(MATCH\|.*|NO_MATCH)$/ { line=$0 }
+				END { print line }
+			')"
+
+			if [[ "$outro_status" == 0 && "$outro_result" == MATCH* ]]; then
+				IFS='|' read -r _ outro_start _outro_template_duration_end outro_template_used outro_diff_used <<< "$outro_result"
+				if ! outro_duration_acceptable "$outro_start" "$duration" "$outro_template_used"; then
+                detection_record_failure outro "$OUTRO_MAP" "$raw" "Outro duration discrepancy or unknown template duration" "$outro_evidence" "$outro_start" "$duration" "$outro_template_used" "$outro_diff_used" || true
+                return 0
+            fi
+				outro_review_notice "$raw" "$duration" "$outro_evidence" "$outro_result"
+            outro_template_used="$(factory_template_map_path "$outro_template_used")"
+
+				outro_end="$duration"
+				outro_start_hms="$(seconds_to_hms "$outro_start")"
+				outro_end_hms="$(seconds_to_hms "${outro_end%.*}")"
+
+				echo -e "${GR} = = > Outro Match Found.${NC}"
+				echo -e "${CYAN} = = > Outro Start:${NC} ${YELLOW}$outro_start${NC}${GREEN} (${outro_start_hms})${NC}"
+				echo -e "${CYAN} = = > Outro End:${NC}   ${YELLOW}$outro_end${NC}${GREEN} (${outro_end_hms})${NC}"
+
+		        outro_duration="$(awk -v s="$outro_start" -v e="$outro_end" 'BEGIN{printf "%.3f", e - s}')"
+		        outro_duration_hms="$(seconds_to_hms "$outro_duration")"
+
+		        echo -e "${CYAN} = = > Outro Duration:${NC}${YELLOW} $outro_duration ${NC}${GREEN}(${outro_duration_hms})${NC}"
+
+				echo -e "${CYAN} = = > Outro Key:${NC}   ${GREEN}${outro_template_used:-$OUTRO_TEMPLATE}${NC}"
+				echo -e "${CYAN} = = > Outro Diff:${NC}  ${YELLOW}${outro_diff_used:-}${NC}"
+				echo -e "${CYAN} = = > OutroFind Time:${NC}${YELLOW} ${outro_find_elapsed}s ${NC}${GREEN}(${outro_find_elapsed_hms})${NC}"
+
+				ensure_outro_map
+				detection_map_write "$OUTRO_MAP" "$raw" "$outro_start" "$outro_end" "$outro_start_hms" "$outro_end_hms" "${outro_template_used:-$(factory_template_map_path "$OUTRO_TEMPLATE")}" "${outro_diff_used:-}" || true
+			else
+				outro_review_notice "$raw" "$duration" "$outro_evidence" ""
+				echo -e "${REB} = = > No Outro Match Found For:${NC} ${YE}$file${NC}"
+                detection_record_failure outro "$OUTRO_MAP" "$raw" "No match / engine status $outro_status" "$outro_evidence" "" "" "" "" "$duration" || true
+			fi
+
+		elif [[ "$result" == MATCH* ]]; then
+			echo -e "${YE} = = > Optional OutroFind Skipped:${NC} ${YELLOW}$(factory_display_path "$OUTRO_TEMPLATE")${NC} ${YE}Not Found.${NC}"
+		fi
+# outro stuff new pass end
+    return 0
 }
 
 run_outrofind_selected_files() {
@@ -31585,17 +32582,9 @@ run_outrofind_selected_files() {
 		outro_find_t0="$(date +%s)"
 
 		outro_status=0
-        outro_output="$(
-			python3 "$PHASH_ENGINE" \
-				"$outro_scan_start" \
-				"$outro_limit" \
-				"${OUTRO_HASH_DIFF:-16}" \
-				"$file" \
-				"${OUTRO_STEP_SIZE:-1}" \
-				"$resolved_outro_anchors" \
-				"$OUTRO_TEMPLATE_GLOB" \
-				"${OUTRO_HASH_MODE:-dhash}" \
-				2> >(tee "$PHASH_STDERR_LOG" | run_phash_engine_colored >&2)
+		outro_output="$(
+			run_reviewed_hash_engine outro "$outro_scan_start" "$outro_limit" "${OUTRO_HASH_DIFF:-16}" \
+				"$file" "${OUTRO_STEP_SIZE:-1}" "$resolved_outro_anchors" "$OUTRO_TEMPLATE_GLOB" "${OUTRO_HASH_MODE:-dhash}"
 		)" || outro_status=$?
 
 		outro_evidence="$outro_output"$'\n'"$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"
@@ -31614,6 +32603,7 @@ run_outrofind_selected_files() {
                 detection_record_failure outro "$OUTRO_MAP" "$file" "Outro duration discrepancy or unknown template duration" "$outro_evidence" "$outro_start" "$duration" "$outro_template_used" "$outro_diff_used" || true
                 continue
             fi
+			outro_review_notice "$file" "$duration" "$outro_evidence" "$outro_result"
             outro_template_used="$(factory_template_map_path "$outro_template_used")"
 
 			outro_end="$duration"
@@ -31632,6 +32622,7 @@ run_outrofind_selected_files() {
 			ensure_outro_map
 			detection_map_write "$OUTRO_MAP" "$file" "$outro_start" "$outro_end" "$outro_start_hms" "$outro_end_hms" "${outro_template_used:-$(factory_template_map_path "$OUTRO_TEMPLATE")}" "${outro_diff_used:-}" || true
 		else
+			outro_review_notice "$file" "$duration" "$outro_evidence" ""
 			echo -e "${REB} = = > No Outro Match Found For:${NC} ${GREEN}$file${NC}"
                 detection_record_failure outro "$OUTRO_MAP" "$file" "No match / engine status $outro_status" "$outro_evidence" "" "" "" "" "$duration" || true
 		fi
@@ -31869,13 +32860,13 @@ run_intro_detection_menu() {
 				printf '%-28s %-28s\n' "----------------------------" "----------------------------"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Scan Start:" "$NC" "$YELLOW" "${SCAN_START}s" "$NC" "$CYAN" "Tail Mode:" "$NC" "$YELLOW" "${OUTRO_TAIL_SCAN_SECONDS:-auto}" "$NC"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Depth Pad:" "$NC" "$YELLOW" "+${INTRO_SCAN_DEPTH_PAD_SECONDS:-0}s" "$NC" "$CYAN" "Tail Pad:" "$NC" "$YELLOW" "${OUTRO_TAIL_SCAN_PAD_SECONDS:-10}s" "$NC"
-				echo -e "${CYAN} = = > Intro Candidate Depth: Automatic Per Episode + Depth Padding.${NC}"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Hash Diff:" "$NC" "$YELLOW" "$HASH_DIFF" "$NC" "$CYAN" "Hash Diff:" "$NC" "$YELLOW" "${OUTRO_HASH_DIFF:-16}" "$NC"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Step Size:" "$NC" "$YELLOW" "${STEP_SIZE}s" "$NC" "$CYAN" "Step Size:" "$NC" "$YELLOW" "${OUTRO_STEP_SIZE:-1}s" "$NC"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Anchors:" "$NC" "$YELLOW" "$ANCHOR_SECONDS" "$NC" "$CYAN" "Anchors:" "$NC" "$YELLOW" "${OUTRO_ANCHOR_SECONDS:-auto}" "$NC"
 				printf '%b%-12s%b %b%-14s%b %b%-12s%b %b%-14s%b\n' "$CYAN" "Hash Mode:" "$NC" "$YELLOW" "${INTRO_HASH_MODE:-phash}" "$NC" "$CYAN" "Hash Mode:" "$NC" "$YELLOW" "${OUTRO_HASH_MODE:-dhash}" "$NC"
 				echo
 
+				echo -e "${CYAN} = = > Intro Candidate Depth: Automatic Per Episode + Depth Padding.${NC}"
 				if (( ${INTRO_FINGERPRINT_LOADED:-0} == 1 )); then
 					echo -e "${GR} = = > Structural Fingerprint Loaded${NC}"
 					echo -e "${CYAN}       File:${NC} ${GREEN}$(factory_display_path "$INTRO_FINGERPRINT_FILE")${NC}"
@@ -33512,6 +34503,7 @@ resolved_intro_anchors="$(
 
 	phash_output=""
 	intro_candidate_evidence=""
+	intro_engine_error=0
 	phash_status=0
 	structural_match_found=0
 
@@ -33608,7 +34600,7 @@ resolved_intro_anchors="$(
 					"$INTRO_SCAN_TEMPLATE_GLOB" \
 					"${INTRO_HASH_MODE:-phash}" \
 					"$refine_candidate_end"
-			)" || phash_status=$?
+			)" || { phash_status=$?; intro_engine_error=1; }
 			intro_candidate_evidence+="${phash_output}"$'\n'
             intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
@@ -33728,7 +34720,7 @@ resolved_intro_anchors="$(
 					"$INTRO_SCAN_TEMPLATE_GLOB" \
 					"${INTRO_HASH_MODE:-phash}" \
 					"$cluster_end"
-			)" || phash_status=$?
+			)" || { phash_status=$?; intro_engine_error=1; }
 			intro_candidate_evidence+="${phash_output}"$'\n'
             intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
@@ -33947,7 +34939,7 @@ resolved_intro_anchors="$(
 						"$INTRO_SCAN_TEMPLATE_GLOB" \
 						"${INTRO_HASH_MODE:-phash}" \
 						"$secondary_refine_end"
-				)" || phash_status=$?
+				)" || { phash_status=$?; intro_engine_error=1; }
 				intro_candidate_evidence+="${phash_output}"$'\n'
             intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
@@ -34073,7 +35065,7 @@ resolved_intro_anchors="$(
 						"$INTRO_SCAN_TEMPLATE_GLOB" \
 						"${INTRO_HASH_MODE:-phash}" \
 						"$secondary_island_end"
-				)" || phash_status=$?
+				)" || { phash_status=$?; intro_engine_error=1; }
 				intro_candidate_evidence+="${phash_output}"$'\n'
             intro_candidate_evidence+="$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"$'\n'
 
@@ -34108,6 +35100,22 @@ resolved_intro_anchors="$(
 
 			phash_output="NO_MATCH"
 			phash_status=0
+		fi
+	fi
+
+	# #MARKER: INTROFIND FRAME-ZERO RESCUE
+	# Only a completed miss with a zero scan floor can try virtual origins.
+	if [[ "$phash_output" == NO_MATCH && "$SCAN_START" =~ ^0+([.]0+)?$ && "$intro_engine_error" == 0 ]]; then
+		echo -e "${CYAN} = = > Checking Intro Alignment At The Beginning Of The File...${NC}"
+		phash_status=0
+		phash_output="$(
+			run_reviewed_hash_engine intro_origin 0 "$duration_raw" "$HASH_DIFF" "$file" 0.5 \
+				"$resolved_intro_anchors" "$INTRO_SCAN_TEMPLATE_GLOB" "${INTRO_HASH_MODE:-phash}"
+		)" || phash_status=$?
+		intro_candidate_evidence+="${phash_output}"$'\n'
+		if [[ "$phash_status" == 0 && "$phash_output" == *"INTRO_ORIGIN|"* ]]; then
+			intro_origin="$(awk -F'|' '$1=="INTRO_ORIGIN"{print $2; exit}' <<< "$phash_output")"
+			echo -e "${CYAN} = = > Template Alignment:${NC} ${YELLOW}${intro_origin}s${NC} ${CYAN}  Intro Start:${NC} ${GREEN}0s${NC}"
 		fi
 	fi
 
@@ -34215,129 +35223,17 @@ resolved_intro_anchors="$(
         # - diff records the selected xHash score returned by Python
         #
         detection_map_write "$INTRO_MAP" "$raw" "$start" "$end" "$start_hms" "$end_hms" "$template_used" "${diff_used:-}" || continue
-
-
-# outro stuff new pass start
-		# ================================================================
-		# #MARKER: OPTIONAL OUTROFIND PASS
-		# ================================================================
-		if (( "$(outro_template_count "$OUTRO_TEMPLATE_GLOB")" > 0 )); then
-			if ! require_fingerprint_feature "${OUTRO_HASH_MODE:-dhash}" "Optional OutroFind"; then
-				echo -e "${YE} = = > Intro Match Retained. Optional OutroFind Skipped.${NC}"
-				continue
-			fi
-
-			if already_outro_processed "$raw" || already_outro_processed "$file"; then
-				echo -e "${YELLOW} = = > Outro Already Mapped By RAW / Working Name. Skipping Optional OutroFind:${NC} ${GREEN}$raw${NC}"
-				continue
-			fi
-
-			duration=""
-			outro_scan_start=""
-			outro_limit=""
-			outro_output=""
-			outro_result=""
-			outro_start=""
-			outro_end=""
-			outro_start_hms=""
-			outro_end_hms=""
-			outro_template_used=""
-			outro_diff_used=""
-			#local duration outro_scan_start outro_limit outro_output outro_result
-			#local outro_start outro_end outro_start_hms outro_end_hms outro_template_used outro_diff_used
-
-			if ! duration="$(get_file_duration_seconds "$file")" || [[ ! "$duration" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! LC_ALL=C awk -v d="$duration" 'BEGIN{exit !(d>0)}'; then
-            echo -e "${REB} = = > Could Not Read Duration:${NC} ${YELLOW}$file${NC}"
-            detection_record_failure outro "$OUTRO_MAP" "$raw" "Source duration unavailable" || true
-            continue
-        fi
-			outro_limit="$duration"
-
-			primary_outro_template="$(outro_template_primary "$OUTRO_TEMPLATE_GLOB")"
-			resolved_outro_tail_scan="$(auto_outro_tail_scan_seconds "$primary_outro_template" "${OUTRO_TAIL_SCAN_SECONDS:-auto}")"
-
-			outro_scan_start="$(awk -v d="$duration" -v back="$resolved_outro_tail_scan" 'BEGIN{
-				v=d-back
-				if (v < 0) v=0
-				printf "%.3f", v
-			}')"
-
-			echo
-			echo -e "${CYAN} = = > Outro Template Key(s):${NC} ${GREEN}$(factory_template_map_path "$OUTRO_TEMPLATE_GLOB")${NC}"
-			echo -e "${CYAN} = = > Running OutroFind Window:${NC} ${YELLOW}${outro_scan_start}s → ${outro_limit}s${NC}"
-			echo
-
-			outro_find_t0="$(date +%s)"
-
-				resolved_outro_anchors="$(auto_outro_multikey_anchor_csv "$OUTRO_TEMPLATE_GLOB" "${OUTRO_ANCHOR_SECONDS:-auto}")"
-			echo -e "${CYAN} = = > OutroFind Settings:${NC} ${YELLOW}Mode=${OUTRO_HASH_MODE:-dhash} Diff=${OUTRO_HASH_DIFF:-16} Step=${OUTRO_STEP_SIZE:-1} Anchors=$resolved_outro_anchors${NC}"
-
-			outro_status=0
-        outro_output="$(
-				python3 "$PHASH_ENGINE" \
-					"$outro_scan_start" \
-					"$outro_limit" \
-					"${OUTRO_HASH_DIFF:-16}" \
-					"$file" \
-					"${OUTRO_STEP_SIZE:-1}" \
-					"$resolved_outro_anchors" \
-					"$OUTRO_TEMPLATE_GLOB" \
-					"${OUTRO_HASH_MODE:-dhash}" \
-					2> >(tee "$PHASH_STDERR_LOG" | run_phash_engine_colored >&2)
-			)" || outro_status=$?
-
-			outro_evidence="$outro_output"$'\n'"$(grep -E '^(BEST_MATCH|ANCHOR_DIFFS|SCAN_DONE)\|' "$PHASH_STDERR_LOG" 2>/dev/null || true)"
-        outro_find_t1="$(date +%s)"
-			outro_find_elapsed="$((outro_find_t1 - outro_find_t0))"
-			outro_find_elapsed_hms="$(format_seconds_hms "$outro_find_elapsed")"
-			outro_result="$(printf '%s\n' "$outro_output" | awk '
-				/^(MATCH\|.*|NO_MATCH)$/ { line=$0 }
-				END { print line }
-			')"
-
-			if [[ "$outro_status" == 0 && "$outro_result" == MATCH* ]]; then
-				IFS='|' read -r _ outro_start _outro_template_duration_end outro_template_used outro_diff_used <<< "$outro_result"
-				if ! outro_duration_acceptable "$outro_start" "$duration" "$outro_template_used"; then
-                detection_record_failure outro "$OUTRO_MAP" "$raw" "Outro duration discrepancy or unknown template duration" "$outro_evidence" "$outro_start" "$duration" "$outro_template_used" "$outro_diff_used" || true
-                continue
-            fi
-            outro_template_used="$(factory_template_map_path "$outro_template_used")"
-
-				outro_end="$duration"
-				outro_start_hms="$(seconds_to_hms "$outro_start")"
-				outro_end_hms="$(seconds_to_hms "${outro_end%.*}")"
-
-				echo -e "${GR} = = > Outro Match Found.${NC}"
-				echo -e "${CYAN} = = > Outro Start:${NC} ${YELLOW}$outro_start${NC}${GREEN} (${outro_start_hms})${NC}"
-				echo -e "${CYAN} = = > Outro End:${NC}   ${YELLOW}$outro_end${NC}${GREEN} (${outro_end_hms})${NC}"
-
-		        outro_duration="$(awk -v s="$outro_start" -v e="$outro_end" 'BEGIN{printf "%.3f", e - s}')"
-		        outro_duration_hms="$(seconds_to_hms "$outro_duration")"
-
-		        echo -e "${CYAN} = = > Outro Duration:${NC}${YELLOW} $outro_duration ${NC}${GREEN}(${outro_duration_hms})${NC}"
-
-				echo -e "${CYAN} = = > Outro Key:${NC}   ${GREEN}${outro_template_used:-$OUTRO_TEMPLATE}${NC}"
-				echo -e "${CYAN} = = > Outro Diff:${NC}  ${YELLOW}${outro_diff_used:-}${NC}"
-				echo -e "${CYAN} = = > OutroFind Time:${NC}${YELLOW} ${outro_find_elapsed}s ${NC}${GREEN}(${outro_find_elapsed_hms})${NC}"
-
-				ensure_outro_map
-				detection_map_write "$OUTRO_MAP" "$raw" "$outro_start" "$outro_end" "$outro_start_hms" "$outro_end_hms" "${outro_template_used:-$(factory_template_map_path "$OUTRO_TEMPLATE")}" "${outro_diff_used:-}" || true
-			else
-				echo -e "${REB} = = > No Outro Match Found For:${NC} ${YE}$file${NC}"
-                detection_record_failure outro "$OUTRO_MAP" "$raw" "No match / engine status $outro_status" "$outro_evidence" "" "" "" "" "$duration" || true
-			fi
-
-		else
-			echo -e "${YE} = = > Optional OutroFind Skipped:${NC} ${YELLOW}$(factory_display_path "$OUTRO_TEMPLATE")${NC} ${YE}Not Found.${NC}"
-		fi
-
-# outro stuff new pass end 
-
-
     elif [[ "$result" == "NO_MATCH" ]]; then
         echo -e "${REB} = = > No Perceptual Match Confirmed In Scout / Bounded Verification.${NC}"
         echo -e "${CYAN} = = > Scout Candidate Range:${NC} ${YELLOW}${SCAN_START}s -> ${scout_candidate_limit}s${NC}"
-        detection_record_failure intro "$INTRO_MAP" "$raw" "No match in scout range ${SCAN_START}-${scout_candidate_limit}s" "$intro_candidate_evidence" || true
+        intro_miss_saved=1
+        detection_record_failure intro "$INTRO_MAP" "$raw" "No match in scout range ${SCAN_START}-${scout_candidate_limit}s" "$intro_candidate_evidence" || intro_miss_saved=0
+    fi
+
+    # An intro miss does not invalidate an independent outro. Hard errors
+    # and failed map writes stay outside the new follow-up path.
+    if [[ "$result" == MATCH* || ( "$result" == NO_MATCH && "$intro_engine_error" == 0 && "${intro_miss_saved:-0}" == 1 ) ]]; then
+        run_optional_outrofind "$raw" "$file" "$result"
     fi
 
     if [[ "${MODE:-}" == "2" ]]; then
