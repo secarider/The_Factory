@@ -8,11 +8,11 @@
 # ==============================================================================
 # #MARKER: FACTORY RELEASE IDENTITY
 # ==============================================================================
-# RELEASE: V245.46  |  PREVIOUS: V245.45
-# CHANGES: SmartCut batch can run directly from an outro map without an intro map.
+# RELEASE: V245.47  |  PREVIOUS: V245.46
+# CHANGES: Inspect access and timestamped CSV directory inventories.
 # Full release history and test results reside in the separate change manifest.
 # ==============================================================================
-FACTORY_VERSION="V245.46"
+FACTORY_VERSION="V245.47"
 
 # ======================================================================
 # #MARKER: FACTORY DEVELOPMENT RULES
@@ -17098,6 +17098,7 @@ episode_pick() {
     for item in episodes.csv *episodes*.csv *.csv *.tsv; do
         case "${item,,}" in intro_map.csv|outro_map.csv|detection_info.csv) continue ;; esac
         [[ -f "$item" && -z "${seen[$item]:-}" ]] || continue
+        factory_is_inspection_report "$item" && continue
         files+=("$item"); seen["$item"]=1
     done
     if (( !had_null )); then shopt -u nullglob; fi
@@ -17981,6 +17982,108 @@ except OSError:
 }
 
 # =========================
+# #MARKER: INSPECTION REPORTS
+# Generated directory inventories and CodeScan reports cannot supply episode titles.
+factory_is_inspection_report() {
+    [[ ${1,,} =~ ^(directory_file_list(_recursive)?|media_codec_audit)_[0-9]{8}_[0-9]{6}(_[0-9]+)?\.(csv|tsv)$ ]]
+}
+
+factory_inspection_report_path() {
+    local stamp
+    printf -v stamp '%(%Y%m%d_%H%M%S)T' -1 || return 1
+    next_available_output_path "${1}_${stamp}.csv"
+}
+
+# One NUL-safe, naturally sorted discovery. Keep legacy TXT file links.
+factory_directory_scan() (
+    set -o pipefail
+    local scan_file=$1 format=$2
+    shift 2
+    local -a types=(-type f)
+    if [[ $format == txt ]]; then types+=(-o -xtype f); fi
+    find -P . "$@" \( "${types[@]}" \) ! -samefile "$scan_file" -printf '%P\0' |
+        LC_ALL=C sort -zV > "$scan_file"
+)
+
+# Stream path records to one interpreter. Use exclusive creation even on
+# filesystems without hard links. Never publish a failed discovery.
+factory_directory_csv() {
+    local scan_file=$1 target=$2
+    shift 2
+    factory_directory_scan "$scan_file" csv "$@" || return 1
+    factory_require_vacant "$target" || return 1
+    python3 -IS - "$scan_file" "$target" <<'PYLIST'
+import csv, datetime, os, re, shutil, stat, sys, tempfile
+scan, target = sys.argv[1:]
+inventory = re.compile(r'(?:filenames(?:_recursive)?(?:_[0-9]+)?\.txt|directory_file_list(?:_recursive)?_[0-9]{8}_[0-9]{6}(?:_[0-9]+)?\.csv)', re.I)
+
+def records(f):
+    tail = b''
+    while True:
+        block = f.read(65536)
+        if not block: break
+        parts = (tail + block).split(b'\0')
+        tail = parts.pop()
+        for raw in parts:
+            path = raw.decode('utf-8')
+            directory, name = os.path.split(path)
+            if inventory.fullmatch(name): continue
+            info = os.stat(raw, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError('File type changed during discovery')
+            seconds, nanos = divmod(info.st_mtime_ns, 10**9)
+            when = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
+            yield (path, directory or '.', name, os.path.splitext(name)[1][1:],
+                   info.st_size, info.st_mtime_ns // 1000000,
+                   when.strftime('%Y-%m-%dT%H:%M:%S') + f'.{nanos//1000000:03d}Z')
+
+    if tail: raise ValueError('Incomplete inventory record')
+
+def text_cell(value):
+    # Guard formula-like names in spreadsheets. Double a leading literal
+    # apostrophe so the original text can be recovered by removing one.
+    if isinstance(value, str) and (value.startswith(("'",'\t','\r','\n')) or
+                                   value.lstrip().startswith(('=', '+', '-', '@'))):
+        return "'" + value
+    return value
+
+def write_report(path, fields, rows):
+    # Complete the data before creating the named destination. Hard links
+    # are unavailable on some removable drives, so use an exclusive copy.
+    count = 0
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8-sig', newline='') as tmp:
+        writer = csv.writer(tmp)
+        writer.writerow(fields)
+        for row in rows:
+            writer.writerow(map(text_cell, row))
+            count += 1
+        tmp.flush()
+        tmp.buffer.seek(0)
+        created = None
+        try:
+            with open(path, 'xb') as out:
+                created = os.fstat(out.fileno())
+                shutil.copyfileobj(tmp.buffer, out)
+                out.flush()
+                os.fsync(out.fileno())
+        except BaseException:
+            if created is not None:
+                try:
+                    if os.path.samestat(created, os.lstat(path)): os.unlink(path)
+                except OSError: pass
+            raise
+    return count
+
+try:
+    with open(scan, 'rb') as src:
+        print(write_report(target, ['Relative_path','Directory','Filename','Extension',
+              'Size_bytes','Modified_unix_ms','Modified_UTC'], records(src)))
+except (OSError, ValueError, OverflowError, csv.Error):
+    sys.exit(1)
+PYLIST
+}
+
+# =========================
 # #MARKER: RECOVERY DIRECTORY FILE LIST EXPORT
 # =========================
 # Plain TXT, one file per line. Recursive paths are relative to this folder.
@@ -17988,7 +18091,7 @@ except OSError:
 # cannot be represented faithfully in this format; reject before writing.
 # Do not follow symlinked directories. Exclude generated inventory names.
 export_recovery_directory_file_list() {
-	local mode="$1" base out scan_file path name
+	local mode="$1" base out scan_file path name count format="${2:-txt}"
 	local -a depth=() paths=() inventory=()
 	case "$mode" in
 		root) base="filenames.txt"; depth=(-maxdepth 1) ;;
@@ -17996,7 +18099,15 @@ export_recovery_directory_file_list() {
 		*) return 1 ;;
 	esac
 
-	out="$(next_available_output_path "$base")" || return 1
+	if [[ $format == csv ]]; then
+		base=Directory_File_List
+		if [[ $mode == recursive ]]; then base+=_Recursive; fi
+		out="$(factory_inspection_report_path "$base")" || return 1
+	elif [[ $format == txt ]]; then
+		out="$(next_available_output_path "$base")" || return 1
+	else
+		return 1
+	fi
 	factory_filename_line "${CYAN} = = > Output File:${NC} " "$out"
     factory_confirm_inventory_write "Write File List" || return 2
 	# Capture the scan so find/sort failures cannot yield partial inventories.
@@ -18004,7 +18115,18 @@ export_recovery_directory_file_list() {
 		echo -e "${REB} = = > Could Not Create Inventory Scan File.${NC}"
 		return 1
 	fi
-	if ! (set -o pipefail; find -P . "${depth[@]}" \( -type f -o -xtype f \) ! -samefile "$scan_file" -printf '%P\0' | LC_ALL=C sort -zV) > "$scan_file"; then
+	if [[ $format == csv ]]; then
+		local PROGRESS_TOTAL_FILES=0
+		if ! count="$(run_with_progress "Building CSV File List" factory_directory_csv "$scan_file" "$out" "${depth[@]}")"; then
+			rm -f -- "$scan_file"
+			echo -e "${REB} = = > CSV Inventory Failed. Check File Access, UTF-8 Names And Free Space.${NC}"
+			return 1
+		fi
+		rm -f -- "$scan_file"
+		factory_file_list_saved "$count" "$out"
+		return 0
+	fi
+	if ! factory_directory_scan "$scan_file" txt "${depth[@]}"; then
 		rm -f -- "$scan_file"
 		echo -e "${REB} = = > Directory Scan Failed. No Inventory Written.${NC}"
 		return 1
@@ -18027,8 +18149,12 @@ export_recovery_directory_file_list() {
 		echo -e "${REB} = = > Inventory Write Failed. Check Output Path / Free Space:${NC} ${WHITE}$out${NC}"
 		return 1
 	fi
-	echo -e "${CYAN} = = > Files Listed:${NC} ${YELLOW}${#inventory[@]}${NC}"
-	echo -e "${GREEN} = = > Directory Inventory Written:${NC} ${WHITE}$out${NC}"
+	factory_file_list_saved "${#inventory[@]}" "$out"
+}
+
+factory_file_list_saved() {
+	echo -e "${CYAN} = = > Files Listed:${NC} ${YELLOW}$1${NC}"
+	echo -e "${GREEN} = = > Directory Inventory Written:${NC} ${WHITE}$2${NC}"
 }
 
 run_recovery_directory_file_list_menu() {
@@ -18039,11 +18165,13 @@ run_recovery_directory_file_list_menu() {
 		echo -e "${CYAN}           EXPORT DIRECTORY FILE LIST           ${NC}"
 		echo -e "${CYAN}================================================${NC}"
 		echo
-		echo -e "${YELLOW}     1) Root Directory Only${NC}"
-		echo -e "${YELLOW}     2) Recursive - Include All Subdirectories${NC}"
+		echo -e "${YELLOW}     1) Root Directory Only (TXT)${NC}"
+		echo -e "${YELLOW}     2) Recursive - Include All Subdirectories (TXT)${NC}"
+		echo -e "${CYAN}     3)${NC} ${YELLOW}Root Directory Only (CSV)${NC}"
+		echo -e "${CYAN}     4)${NC} ${YELLOW}Recursive - Include All Subdirectories (CSV)${NC}"
 		echo -e "${YELLOW}     0.) Return${NC}"
 		echo
-		echo -ne "${YELLOW} = = > Select option [1-2 | 0.=return]: ${NC}${GREEN}"
+		echo -ne "${YELLOW} = = > Select option [1-4 | 0.=return]: ${NC}${GREEN}"
 		if ! read -r choice; then return 0; fi
 		echo -e "${NC}"
 		choice="${choice//[[:space:]]/}"
@@ -18051,6 +18179,8 @@ run_recovery_directory_file_list_menu() {
 		case "$choice" in
 			1) export_recovery_directory_file_list root || { if (( $? == 2 )); then continue; fi; } ;;
 			2) export_recovery_directory_file_list recursive || { if (( $? == 2 )); then continue; fi; } ;;
+			3) export_recovery_directory_file_list root csv || { if (( $? == 2 )); then continue; fi; } ;;
+			4) export_recovery_directory_file_list recursive csv || { if (( $? == 2 )); then continue; fi; } ;;
 			*) echo -e "${REB} = = > Invalid Selection.${NC}" ;;
 		esac
 		pause
@@ -21436,6 +21566,7 @@ run_inspect() {
         echo "     4) Probes / Diagnostics"
         echo "     5) Working Notes, New Factory Methods Smartcut SMC Workflow"
         echo "     6) Help File, Old Factory Methods, Best Practices Back Then"
+        echo -e "${CYAN}     7)${NC} ${YELLOW}Export Directory File List"
         echo
         echo "     10-key exit > 0. (or q) Enter to quit"
         echo
@@ -21501,6 +21632,10 @@ run_inspect() {
                 ;;
             6)
                 inspect_show_notes
+                ;;
+            7)
+                factory_require_tools "File listing" python3 find sort mktemp || continue
+                run_recovery_directory_file_list_menu
                 ;;
             [Qq])
                 return 0
