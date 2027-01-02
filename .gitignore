@@ -1,6 +1,22 @@
-*.log
-*.tmp
-*.bak
-OEM/
-OLD_PLAYLISTS/
-AUDIOLEVEL_*_REPORTS/
+# THE_FACTORY :: Repository Whitelist
+
+# Ignore everything by default
+/*
+
+# Production scripts
+!/factory.sh
+
+# Official documentation
+!/README.md
+!/CHANGELOG.md
+!/WORKFLOW.md
+!/LICENSE
+!/install_notes.md
+
+# Official artwork
+!/TheFactory.png
+!/logo_head.png
+!/logo_small.png
+
+# Repository configuration
+!/.gitignore
